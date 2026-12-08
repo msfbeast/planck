@@ -631,6 +631,7 @@ bool WebDashboard::begin(uint16_t port) {
     _server.collectHeaders(collectedHeaders, sizeof(collectedHeaders) / sizeof(collectedHeaders[0]));
 
     _server.on("/", HTTP_GET, [this]() { handleRoot(); });
+    _server.on("/", HTTP_HEAD, [this]() { handleRoot(); });
     _server.on("/api/auth/login", HTTP_POST, [this]() { handleApiAuthLogin(); });
     _server.on("/api/auth/logout", HTTP_POST, [this]() { handleApiAuthLogout(); });
     _server.on("/api/stats", HTTP_GET, [this]() { handleApiStats(); });
@@ -919,15 +920,29 @@ void WebDashboard::handleRoot() {
     _server.sendHeader("Referrer-Policy", "no-referrer");
     _server.sendHeader("X-Frame-Options", "DENY");
     _server.sendHeader("Vary", "Accept-Encoding");
+    const bool isHead = (_server.method() == HTTP_HEAD);
     // The page is only stored gzipped; every browser accepts that. Tell anything else what to do.
     if (_server.header("Accept-Encoding").indexOf("gzip") < 0) {
-        _server.send(200, "text/plain; charset=utf-8",
-                     "Planck's dashboard is sent gzip-compressed. Open this address in a web browser, "
-                     "or use: curl --compressed\n");
+        static const char* PLAIN_NOTE =
+            "Planck's dashboard is sent gzip-compressed. Open this address in a web browser, "
+            "or use: curl --compressed\n";
+        if (isHead) {
+            _server.setContentLength(strlen(PLAIN_NOTE));
+            _server.send(200, "text/plain; charset=utf-8", "");
+            _server.setContentLength(CONTENT_LENGTH_NOT_SET);
+        } else {
+            _server.send(200, "text/plain; charset=utf-8", PLAIN_NOTE);
+        }
         return;
     }
     _server.sendHeader("Content-Encoding", "gzip");
     _server.sendHeader("Cache-Control", "no-cache");
+    if (isHead) {
+        _server.setContentLength(DASHBOARD_HTML_GZ_LEN);
+        _server.send(200, "text/html; charset=utf-8", "");
+        _server.setContentLength(CONTENT_LENGTH_NOT_SET);
+        return;
+    }
     _server.send_P(200, "text/html; charset=utf-8", reinterpret_cast<const char*>(DASHBOARD_HTML_GZ), DASHBOARD_HTML_GZ_LEN);
 }
 

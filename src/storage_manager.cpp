@@ -88,6 +88,52 @@ static bool isValidCustomDnsDomain(const String& domain) {
     return isValidDomainNameStr(domain.c_str());
 }
 
+// Fast (<25 ms) SPI CMD0 presence probe before calling Arduino's SD.begin().
+// Without a card (or on plain XIAO ESP32S3 where MISO floats LOW), each SD.begin()
+// blocks ~1.4 s inside sd_diskio's 500 ms sdWait() loops across 3 SPI speeds (~4.2 s).
+static bool probeSdCardSpi(SPIClass& spi) {
+    pinMode(SD_CS_PIN, OUTPUT);
+    digitalWrite(SD_CS_PIN, HIGH);
+    spi.beginTransaction(SPISettings(400000UL, MSBFIRST, SPI_MODE0));
+
+    for (int i = 0; i < 20; ++i) {
+        spi.transfer(0xFF);
+    }
+
+    bool cardReady = false;
+    static const uint8_t CMD0[6] = { 0x40, 0x00, 0x00, 0x00, 0x00, 0x95 };
+    for (int attempt = 0; attempt < 2 && !cardReady; ++attempt) {
+        digitalWrite(SD_CS_PIN, LOW);
+        uint32_t waitStart = millis();
+        uint8_t busByte = spi.transfer(0xFF);
+        while (busByte == 0x00 && (millis() - waitStart) < 10) {
+            busByte = spi.transfer(0xFF);
+        }
+        if (busByte != 0x00) {
+            for (size_t i = 0; i < sizeof(CMD0); ++i) {
+                spi.transfer(CMD0[i]);
+            }
+            for (int r = 0; r < 9; ++r) {
+                uint8_t tok = spi.transfer(0xFF);
+                if ((tok & 0x80) == 0) {
+                    if (tok == 0x01) {
+                        cardReady = true;
+                    }
+                    break;
+                }
+            }
+        }
+        digitalWrite(SD_CS_PIN, HIGH);
+        spi.transfer(0xFF);
+        if (!cardReady && attempt == 0) {
+            delay(5);
+        }
+    }
+
+    spi.endTransaction();
+    return cardReady;
+}
+
 StorageManager& StorageManager::instance() {
     static StorageManager inst;
     return inst;
@@ -125,28 +171,31 @@ bool StorageManager::begin() {
     Serial.println("[Storage] Checking MicroSD Card on XIAO Sense (CS: 21, SCK: 7, MISO: 8, MOSI: 9)...");
     _spiBus.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
 
-    // Attempt SD mount at 20 MHz, then fall back to 10 MHz and 4 MHz for marginal cards
-    static const uint32_t SD_SPI_FREQS[] = { 20000000UL, 10000000UL, 4000000UL };
-    for (uint32_t freq : SD_SPI_FREQS) {
-        if (SD.begin(SD_CS_PIN, _spiBus, freq)) {
-            uint8_t cardType = SD.cardType();
-            if (cardType != CARD_NONE) {
-                _sdAvailable = true;
-                uint64_t cardSize = SD.cardSize() / (1024 * 1024);
-                Serial.printf("[Storage] MicroSD Card Mounted at %u MHz! Type: %d, Size: %llu MB\n",
-                              (unsigned int)(freq / 1000000UL), cardType, cardSize);
-                if (SD.exists(CACHE_TMP_PATH)) {
-                    SD.remove(CACHE_TMP_PATH);
+    if (probeSdCardSpi(_spiBus)) {
+        // Attempt SD mount at 20 MHz, then fall back to 10 MHz and 4 MHz for marginal cards
+        static const uint32_t SD_SPI_FREQS[] = { 20000000UL, 10000000UL, 4000000UL };
+        for (uint32_t freq : SD_SPI_FREQS) {
+            if (SD.begin(SD_CS_PIN, _spiBus, freq)) {
+                uint8_t cardType = SD.cardType();
+                if (cardType != CARD_NONE) {
+                    _sdAvailable = true;
+                    uint64_t cardSize = SD.cardSize() / (1024 * 1024);
+                    Serial.printf("[Storage] MicroSD Card Mounted at %u MHz! Type: %d, Size: %llu MB\n",
+                                  (unsigned int)(freq / 1000000UL), cardType, cardSize);
+                    if (SD.exists(CACHE_TMP_PATH)) {
+                        SD.remove(CACHE_TMP_PATH);
+                    }
+                    break;
                 }
-                break;
+                SD.end();
+            } else {
+                SD.end();
             }
-            SD.end();
-        } else {
-            SD.end();
         }
     }
 
     if (!_sdAvailable) {
+        _spiBus.end();
         Serial.println("[Storage] MicroSD Card not detected or failed to mount. Using LittleFS for cache.");
         // Ensure CS pin (User LED) is released HIGH
         pinMode(USER_LED_PIN, OUTPUT);

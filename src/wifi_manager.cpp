@@ -468,6 +468,9 @@ void WifiManager::restartIntoHomeMode() {
     Serial.flush();
     delay(300);
     ESP.restart();
+    for (;;) {
+        delay(1000);
+    }
 }
 
 void WifiManager::setTravelApSSID(const String& ssid) {
