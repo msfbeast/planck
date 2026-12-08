@@ -1,0 +1,2091 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<title>Planck</title>
+<!-- Planck dashboard. Self-contained (no fonts/CDNs): the hotspot may have no internet during setup.
+     Built into the firmware gzipped by scripts/embed_dashboard.py. -->
+<style>
+:root {
+  --bg: #0b0b0c; --bg-2: #111113; --card: #151517; --card-2: #1c1c1f; --line: #26262a;
+  --text: #f2f2f3; --muted: #9a9aa2; --faint: #85858f;
+  --brand: #3ddc84; --brand-ink: #06180d; --cyan: #5ac8fa;
+  --cached: #a78bfa; --cached-bg: rgba(167,139,250,.15);
+  --good: #3ddc84; --bad: #ff5a4f; --warn: #ffb020;
+  --radius: 18px; --shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+@media (prefers-color-scheme: light) {
+  :root:not(.dark) {
+    --bg: #f4f4f5; --bg-2: #ececee; --card: #ffffff; --card-2: #f7f7f8; --line: #e4e4e7;
+    --text: #111113; --muted: #55555d; --faint: #6b6b73; --shadow: 0 8px 24px rgba(0,0,0,.06);
+    --brand: #1f9d55; --good: #1f9d55; --bad: #e5483d;
+    --cached: #6d28d9; --cached-bg: rgba(109,40,217,.12);
+  }
+}
+:root.light {
+  --bg: #f4f4f5; --bg-2: #ececee; --card: #ffffff; --card-2: #f7f7f8; --line: #e4e4e7;
+  --text: #111113; --muted: #55555d; --faint: #6b6b73; --shadow: 0 8px 24px rgba(0,0,0,.06);
+  --brand: #1f9d55; --good: #1f9d55; --bad: #e5483d;
+  --cached: #6d28d9; --cached-bg: rgba(109,40,217,.12);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { background: var(--bg); color: var(--text); }
+body { font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "tnum"; min-height: 100vh; }
+button, input, select, textarea { font: inherit; color: inherit; }
+input, select, textarea { font-size: 16px; } /* iOS zooms into smaller fields */
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role="button"]:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 2px;
+}
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .86em; }
+.muted { color: var(--muted); }
+.hidden { display: none !important; }
+
+/* ---------- Layout ---------- */
+.app { display: grid; grid-template-columns: 1fr; min-height: 100vh; }
+.sidebar { display: none; }
+main { padding: 18px 16px 96px; max-width: 1080px; width: 100%; margin: 0 auto; min-width: 0; }
+@media (min-width: 900px) {
+  .app { grid-template-columns: 236px 1fr; }
+  .sidebar { display: flex; flex-direction: column; gap: 6px; padding: 22px 16px; border-right: 1px solid var(--line);
+    position: sticky; top: 0; height: 100vh; background: var(--bg-2); }
+  .tabbar { display: none !important; }
+  main { padding: 28px 36px 48px; }
+  .topbar .brand { visibility: hidden; } /* the sidebar already shows it */
+}
+.static *, .static *::before, .static *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+.view { display: none; animation: fade .25s ease; }
+.view.active { display: block; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* ---------- Brand / top bar ---------- */
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -.01em; }
+.logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--brand); color: var(--brand-ink); }
+.logo svg { width: 22px; height: 22px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 18px; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12.5px;
+  font-weight: 600; background: var(--card); border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+button.pill { cursor: pointer; }
+.pill svg { width: 14px; height: 14px; flex-shrink: 0; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 4px rgba(61,220,132,.15); flex-shrink: 0; }
+.dot.warn { background: var(--warn); box-shadow: 0 0 0 4px rgba(255,176,32,.15); }
+.dot.bad { background: var(--bad); box-shadow: 0 0 0 4px rgba(255,90,79,.15); }
+.nav-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; color: var(--muted);
+  font-weight: 600; cursor: pointer; border: 0; background: none; text-align: left; }
+.nav-item svg { width: 20px; height: 20px; }
+.nav-item.active { background: var(--card); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.sidebar .brand { padding: 4px 8px 18px; }
+.sidebar .foot { margin-top: auto; font-size: 12px; color: var(--faint); padding: 8px; }
+
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr);
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-top: 1px solid var(--line); z-index: 20; }
+.tab { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 600;
+  color: var(--faint); background: none; border: 0; padding: 6px 0; cursor: pointer; }
+.tab svg { width: 23px; height: 23px; }
+.tab.active { color: var(--text); }
+.tab.active svg { color: var(--brand); }
+
+/* ---------- Cards ---------- */
+.grid { display: grid; gap: 14px; }
+.grid > *, .card, .main { min-width: 0; } /* let long one-line labels ellipsize instead of widening the page */
+@media (min-width: 900px) { .grid.two { grid-template-columns: 1.15fr 1fr; align-items: start; } }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
+.card h2 { font-size: 16px; font-weight: 700; letter-spacing: -.01em; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.link { color: var(--brand); font-weight: 600; font-size: 13px; background: none; border: 0; cursor: pointer; }
+h1.page { font-size: 26px; letter-spacing: -.02em; margin-bottom: 4px; }
+.page-sub { color: var(--muted); margin-bottom: 16px; }
+.empty { color: var(--muted); font-size: 13.5px; padding: 14px 2px 4px; }
+
+/* ---------- Banners ---------- */
+.banner { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; margin-bottom: 14px;
+  border-color: rgba(255,176,32,.45); background: linear-gradient(135deg, rgba(255,176,32,.10), transparent), var(--card); }
+.banner.info { border-color: rgba(90,200,250,.4); background: linear-gradient(135deg, rgba(90,200,250,.08), transparent), var(--card); }
+.banner b { display: block; }
+.banner .sub { margin: 0; }
+
+/* ---------- Hero shield ---------- */
+.hero { position: relative; overflow: hidden; padding: 22px 18px 18px;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(61,220,132,.07), transparent 60%), var(--card); }
+.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.status { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; min-width: 0; }
+.ring-wrap { display: grid; place-items: center; margin: 14px 0 10px; }
+.ring { position: relative; width: 210px; height: 210px; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .track { stroke: var(--line); }
+.ring .val { stroke: url(#ringGrad); stroke-linecap: round; transition: stroke-dashoffset 1.2s cubic-bezier(.2,.8,.2,1); }
+.ring-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 0 30px; }
+.ring-num { font-size: 40px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+.ring-label { color: var(--muted); font-size: 13px; margin-top: 6px; }
+.stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.stat { background: var(--card-2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; min-width: 0; text-align: left; }
+button.stat { cursor: pointer; }
+.stat b { display: block; font-size: 18px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat span { font-size: 11.5px; color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat b.sm { font-size: 14px; line-height: 1.45; }
+.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.actions .btn { justify-content: center; padding: 10px 6px; }
+.actions .span2 { grid-column: span 2; }
+.btn { border: 1px solid var(--line); background: var(--card-2); padding: 9px 14px; border-radius: 12px; font-weight: 600;
+  font-size: 13.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.btn svg { width: 16px; height: 16px; }
+.btn.primary { background: var(--brand); border: 0; color: var(--brand-ink); }
+.btn.danger { color: var(--bad); }
+.btn.block { width: 100%; justify-content: center; padding: 14px; font-size: 15.5px; border-radius: 14px; }
+.btn.small { padding: 6px 11px; font-size: 12.5px; border-radius: 10px; }
+.btn:disabled { opacity: .55; cursor: default; }
+
+/* ---------- Insight ---------- */
+.insight { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: center; background: linear-gradient(135deg, rgba(255,90,79,.10), transparent 70%), var(--card); }
+.insight .big { font-size: 15.5px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.insight .big em { font-style: normal; color: var(--bad); }
+
+/* ---------- Rows ---------- */
+.rows { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 9px 2px; }
+.row + .row { border-top: 1px solid var(--line); }
+.av { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 15px;
+  color: #fff; flex-shrink: 0; }
+.av.dev { background: var(--card-2); border: 1px solid var(--line); color: var(--muted); }
+.av.dev svg { width: 20px; height: 20px; }
+.row .main { flex: 1; min-width: 0; }
+.row .name { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 6px; border-radius: 6px; background: var(--card-2); margin-top: 6px; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 6px; background: var(--bad); }
+.count { font-weight: 700; font-size: 15px; text-align: right; white-space: nowrap; }
+.count small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+.you { font-size: 11px; font-weight: 700; color: var(--brand); margin-left: 6px; }
+
+/* ---------- Activity ---------- */
+.toolbar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+.chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 7px 13px; font-weight: 600;
+  font-size: 13px; color: var(--muted); cursor: pointer; }
+select.chip { font-size: 13px; max-width: 170px; padding-right: 10px; }
+.chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.search { flex: 1 1 180px; min-width: 0; border: 1px solid var(--line); background: var(--card); border-radius: 999px;
+  padding: 8px 14px; outline: none; }
+.feed .row { padding: 11px 4px; cursor: pointer; }
+.state { font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
+.state.blocked { color: var(--bad); background: rgba(255,90,79,.13); }
+.state.allowed { color: var(--good); background: rgba(61,220,132,.13); }
+.state.cached { color: var(--cached); background: var(--cached-bg); }
+.state.local { color: var(--cyan); background: rgba(90,200,250,.13); }
+.tag { font-size: 11px; font-weight: 700; color: var(--muted); background: var(--card-2); border: 1px solid var(--line);
+  border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
+.row-actions { display: none; gap: 6px; padding: 2px 4px 10px 54px; flex-wrap: wrap; }
+.feed .item.open .row-actions { display: flex; }
+.group-label { font-size: 12px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; margin: 14px 4px 4px; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.pager-info { font-size: 13px; color: var(--muted); }
+.pager-btns { display: flex; gap: 8px; }
+
+/* ---------- Devices ---------- */
+.devices { display: grid; gap: 12px; }
+@media (min-width: 700px) { .devices { grid-template-columns: 1fr 1fr; } }
+.stack { display: flex; height: 8px; border-radius: 8px; overflow: hidden; margin: 12px 0 8px; background: var(--card-2); }
+.stack .b { background: var(--bad); } .stack .a { background: var(--good); opacity: .65; }
+.tip { margin-top: 14px; font-size: 13px; color: var(--muted); }
+
+/* ---------- Settings ---------- */
+.group { margin-bottom: 18px; }
+.group h3 { font-size: 12px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; margin: 0 6px 8px; }
+.list { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.li { display: flex; align-items: center; gap: 12px; padding: 13px 16px; cursor: pointer; width: 100%; background: none;
+  border: 0; text-align: left; }
+.li + .li { border-top: 1px solid var(--line); }
+.li .ic { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--text); border: 1px solid var(--line); flex-shrink: 0; }
+.li .ic svg { width: 17px; height: 17px; }
+.li .t { flex: 1; font-weight: 600; white-space: nowrap; }
+.li .v { color: var(--muted); font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.chev { width: 16px; height: 16px; color: var(--faint); flex-shrink: 0; }
+.switch { width: 46px; height: 28px; border-radius: 999px; background: var(--line); position: relative; flex-shrink: 0; border: 0; cursor: pointer; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff;
+  transition: left .15s; }
+.switch[aria-checked="true"] { background: var(--good); }
+.switch[aria-checked="true"]::after { left: 21px; }
+.switch[aria-checked="mixed"] { opacity: .4; }
+
+/* ---------- Forms ---------- */
+.field { margin-bottom: 14px; }
+.field label { display: block; font-weight: 650; font-size: 14px; margin-bottom: 6px; }
+.field .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.input { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; outline: none; }
+.input:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(61,220,132,.18); }
+textarea.input { min-height: 220px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 14px; resize: vertical; }
+.pw-wrap { position: relative; }
+.pw-wrap .input { padding-right: 62px; }
+.pw-eye { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: var(--card-2); border: 1px solid var(--line);
+  border-radius: 9px; padding: 5px 9px; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.presets .chip.on { background: var(--brand); color: var(--brand-ink); border-color: transparent; }
+.byte-counter { font-size: 12px; color: var(--muted); text-align: right; margin-top: 6px; }
+.byte-counter.warn { color: var(--warn); }
+.byte-counter.bad { color: var(--bad); }
+.progress { height: 8px; border-radius: 8px; background: var(--card-2); border: 1px solid var(--line); overflow: hidden; margin: 10px 0; }
+.progress > i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .15s; }
+.form-row { display: flex; gap: 8px; }
+.form-row > * { flex: 1; min-width: 0; }
+.err { color: var(--bad); font-size: 13.5px; margin: -4px 0 12px; min-height: 0; }
+.err:empty { display: none; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.kv span:first-child { color: var(--muted); white-space: nowrap; }
+.kv b { text-align: right; overflow-wrap: anywhere; }
+.kv:last-child { border-bottom: 0; }
+.section-title { font-size: 12px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; margin: 18px 2px 8px; }
+.note { font-size: 13px; color: var(--muted); margin: 10px 2px; }
+
+/* ---------- Sheets, dialogs, toast ---------- */
+.overlay { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: flex; align-items: flex-end;
+  justify-content: center; animation: fadein .15s ease; }
+@keyframes fadein { from { opacity: 0; } }
+.sheet { background: var(--bg); width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; border: 1px solid var(--line);
+  border-radius: 22px 22px 0 0; padding: 18px 18px calc(24px + env(safe-area-inset-bottom)); animation: up .2s ease; outline: none; }
+@keyframes up { from { transform: translateY(30px); } }
+@media (min-width: 700px) { .overlay { align-items: center; } .sheet { border-radius: 22px; } }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.sheet-head h2 { font-size: 19px; letter-spacing: -.01em; }
+.dialog { max-width: 420px; border-radius: 22px; margin: 16px; }
+.dialog p { white-space: pre-line; margin-bottom: 16px; overflow-wrap: anywhere; }
+.dialog .btns { display: flex; gap: 8px; justify-content: flex-end; }
+.toast { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: calc(100% - 24px); max-width: 520px; z-index: 90;
+  padding: 12px 16px; border-radius: 14px; font-size: 14px; font-weight: 600; background: var(--card); border: 1px solid var(--good);
+  box-shadow: 0 12px 30px rgba(0,0,0,.4); display: none; }
+.toast.err { border-color: var(--bad); }
+.toast.show { display: block; animation: fadein .15s ease; }
+.net { display: flex; align-items: center; gap: 12px; padding: 13px 14px; border: 1px solid var(--line); background: var(--card);
+  border-radius: 14px; margin-bottom: 8px; cursor: pointer; width: 100%; text-align: left; }
+.net.sel { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(61,220,132,.15); }
+.net .t { flex: 1; font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net .s { font-size: 12.5px; color: var(--muted); }
+.wifi { width: 20px; height: 20px; color: var(--muted); flex-shrink: 0; }
+
+/* ---------- Wizard ---------- */
+.wizard { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow: auto; }
+.wz { max-width: 460px; margin: 0 auto; padding: 24px 20px 40px; min-height: 100%; display: flex; flex-direction: column; }
+.steps { display: flex; gap: 6px; margin: 18px 0 26px; }
+.steps i { flex: 1; height: 4px; border-radius: 4px; background: var(--line); }
+.steps i.on { background: var(--brand); }
+.wz h1 { font-size: 27px; letter-spacing: -.02em; line-height: 1.15; }
+.wz p.lead { color: var(--muted); margin: 8px 0 20px; }
+.choice { display: flex; gap: 14px; padding: 16px; border: 1px solid var(--line); background: var(--card); border-radius: 16px;
+  margin-bottom: 10px; cursor: pointer; align-items: flex-start; width: 100%; text-align: left; }
+.choice.sel { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(61,220,132,.15); }
+.choice .ic { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; flex-shrink: 0; color: var(--text); border: 1px solid var(--line); }
+.choice.sel .ic { background: var(--brand) !important; color: var(--brand-ink); border-color: transparent; }
+.choice .ic svg { width: 22px; height: 22px; }
+.choice b { display: block; font-size: 16px; } .choice span { color: var(--muted); font-size: 13.5px; }
+.wz .spacer { flex: 1; min-height: 20px; }
+.wz .back { margin-top: 10px; }
+.done-badge { width: 92px; height: 92px; border-radius: 28px; display: grid; place-items: center; margin: 30px auto 18px;
+  background: var(--good); }
+.done-badge svg { width: 48px; height: 48px; color: #04221a; }
+.center { text-align: center; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ddc84"/><stop offset="1" stop-color="#3ddc84"/></linearGradient>
+  </defs>
+  <symbol id="i-atom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="1.8" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="15" height="11" rx="2"/><path d="M6 19h7"/><rect x="18" y="8" width="4" height="12" rx="1"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v13"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 21h8"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="4"/><circle cx="12" cy="14" r="3"/><path d="M12 6h.01"/></symbol>
+  <symbol id="i-router" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 17h.01M10 17h.01M8 13l-2-6M16 13l2-6"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5.5 12a10 10 0 0 1 13 0"/><path d="M9 15.5a5 5 0 0 1 6 0"/><path d="M12 19h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9z"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><div class="logo"><svg aria-hidden="true"><use href="#i-atom"/></svg></div>Planck</div>
+    <button class="nav-item active" data-view="home" aria-current="page"><svg aria-hidden="true"><use href="#i-shield"/></svg>Overview</button>
+    <button class="nav-item" data-view="activity"><svg aria-hidden="true"><use href="#i-pulse"/></svg>Activity</button>
+    <button class="nav-item" data-view="devices"><svg aria-hidden="true"><use href="#i-devices"/></svg>Devices</button>
+    <button class="nav-item" data-view="settings"><svg aria-hidden="true"><use href="#i-gear"/></svg>Settings</button>
+    <div class="foot" id="foot"></div>
+  </aside>
+
+  <main>
+    <!-- ================= OVERVIEW ================= -->
+    <section class="view active" id="view-home">
+      <div class="topbar">
+        <div class="brand"><div class="logo"><svg aria-hidden="true"><use href="#i-atom"/></svg></div>Planck</div>
+        <div class="pills" id="pills"></div>
+      </div>
+      <div id="banners"></div>
+
+      <div class="grid two">
+        <div class="grid">
+          <div class="card hero">
+            <div class="hero-top">
+              <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span></div>
+              <span class="pill" id="uptimePill"></span>
+            </div>
+            <div class="ring-wrap">
+              <div class="ring">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52" fill="none" stroke-width="11"/>
+                  <circle class="val" id="ring" cx="60" cy="60" r="52" fill="none" stroke-width="11" stroke-dasharray="326.7" stroke-dashoffset="326.7"/></svg>
+                <div class="ring-center">
+                  <div class="ring-num" id="blockedNum">0</div>
+                  <div class="ring-label">ads &amp; trackers blocked since restart</div>
+                </div>
+              </div>
+            </div>
+            <div class="stats3">
+              <div class="stat"><b id="pct">0%</b><span>of lookups</span></div>
+              <div class="stat"><b id="devCount">0</b><span>devices</span></div>
+              <div class="stat"><b id="listCount">0</b><span>on blocklist</span></div>
+            </div>
+            <div class="stats3">
+              <div class="stat"><b id="cachePct">0%</b><span id="cacheSub">cache hit</span></div>
+              <div class="stat"><b id="localDns">0</b><span>local DNS</span></div>
+              <button type="button" class="stat" data-act="sheet" data-sheet="upstream"><b class="sm" id="dotState">–</b><span id="dotSub">DNS privacy</span></button>
+            </div>
+            <div class="sub" style="margin-top:14px" id="actionsLabel">Pause blocking</div>
+            <div class="actions" id="heroActions"></div>
+          </div>
+
+          <div class="card insight hidden" id="insight"></div>
+        </div>
+
+        <div class="grid">
+          <div class="card">
+            <h2>Who's tracking you <button class="link" data-act="companies">See all</button></h2>
+            <div class="sub" id="companiesSub">Blocked lookups by company</div>
+            <div class="rows" id="companies"></div>
+          </div>
+          <div class="card">
+            <h2>Your devices <button class="link" data-view="devices">See all</button></h2>
+            <div class="rows" id="devicesMini"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACTIVITY ================= -->
+    <section class="view" id="view-activity">
+      <h1 class="page">Activity</h1>
+      <div class="page-sub">Lookups on your network, live. Tap one to allow or block it.</div>
+      <div class="toolbar">
+        <button class="chip on" data-filter="all">All</button>
+        <button class="chip" data-filter="blocked">Blocked</button>
+        <button class="chip" data-filter="allowed">Allowed</button>
+        <button class="chip" data-filter="cached">Cached</button>
+        <select class="chip" id="clientFilter" aria-label="Filter by device"><option value="">All devices</option></select>
+        <input class="search" placeholder="Search domains or devices" id="search" aria-label="Search domains or devices" autocomplete="off">
+        <button type="button" class="btn small" data-act="export_csv" id="exportCsv">CSV</button>
+        <button type="button" class="btn small" data-act="export_json" id="exportJson">JSON</button>
+      </div>
+      <div class="card feed" style="padding:6px 12px" id="feed"><div class="empty">Loading…</div></div>
+      <div class="pager hidden" id="feedPager">
+        <div class="pager-info" id="feedPagerInfo"></div>
+        <div class="pager-btns">
+          <button type="button" class="btn small" id="feedPrev">Previous</button>
+          <button type="button" class="btn small" id="feedNext">Next</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DEVICES ================= -->
+    <section class="view" id="view-devices">
+      <h1 class="page">Devices</h1>
+      <div class="page-sub">Lookups from each device since Planck last restarted. Tap a name to rename it.</div>
+      <div class="devices" id="devicesFull"></div>
+      <div class="tip" id="devicesTip"></div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section class="view" id="view-settings">
+      <h1 class="page">Settings</h1>
+      <div class="page-sub" id="settingsSub"></div>
+      <div class="card banner info hidden" id="unlockCard">
+        <div><b>Settings are locked</b><div class="sub">Enter the admin password to view and change them.</div></div>
+        <button class="btn primary" data-act="unlock"><svg aria-hidden="true"><use href="#i-lock"/></svg>Unlock</button>
+      </div>
+      <div id="settingsList"></div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" data-view="home" aria-current="page"><svg aria-hidden="true"><use href="#i-shield"/></svg>Overview</button>
+    <button class="tab" data-view="activity"><svg aria-hidden="true"><use href="#i-pulse"/></svg>Activity</button>
+    <button class="tab" data-view="devices"><svg aria-hidden="true"><use href="#i-devices"/></svg>Devices</button>
+    <button class="tab" data-view="settings"><svg aria-hidden="true"><use href="#i-gear"/></svg>Settings</button>
+  </nav>
+</div>
+
+<div class="wizard hidden" id="wizard"><div class="wz" id="wz"></div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+// ======================================================================
+// Helpers
+// ======================================================================
+const $ = id => document.getElementById(id);
+const fmt = n => Number(n || 0).toLocaleString("en-US");
+// Escape untrusted text (DNS names, SSIDs, device names) before inserting it as HTML or an attribute
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const compact = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : fmt(n);
+const reduceMotion = () => document.documentElement.classList.contains("static") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+function dur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m} min` : `${sec}s`;
+}
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const icon = (id, cls = "") => `<svg aria-hidden="true"${cls ? ` class="${cls}"` : ""}><use href="#${id}"/></svg>`;
+const pwInput = (id, attrs = "") => `<div class="pw-wrap"><input class="input" type="password" id="${id}" ${attrs}><button type="button" class="pw-eye" data-pw="${id}" aria-label="Show password" aria-pressed="false">Show</button></div>`;
+
+let toastTimer;
+function toast(msg, ok = true) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "toast show" + (ok ? "" : " err");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = "toast", ok ? 3500 : 6000);
+}
+
+// ---------- Sheets & dialogs (iOS's Captive Wi-Fi sheet cancels confirm()/prompt() silently) ----------
+let sheetSeq = 0;
+function focusables(root) {
+  return [...root.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.closest(".hidden") && el.offsetParent !== null);
+}
+function openSheet(title, html, { dialog = false } = {}) {
+  const o = document.createElement("div");
+  o.className = "overlay";
+  o._prevFocus = document.activeElement;
+  const titleId = title ? `sheet-title-${++sheetSeq}` : "";
+  o.innerHTML = `<div class="sheet${dialog ? " dialog" : ""}" role="dialog" aria-modal="true" ${titleId ? `aria-labelledby="${titleId}"` : `aria-label="Confirmation"`} tabindex="-1">
+    ${title ? `<div class="sheet-head"><h2 id="${titleId}">${esc(title)}</h2><button type="button" class="btn small" data-close>Done</button></div>` : ""}
+    <div class="sheet-body">${html}</div></div>`;
+  o.addEventListener("click", e => {
+    const pwBtn = e.target.closest("[data-pw]");
+    if (pwBtn) {
+      const inp = $(pwBtn.dataset.pw);
+      if (inp) {
+        const showPw = inp.type === "password";
+        inp.type = showPw ? "text" : "password";
+        pwBtn.textContent = showPw ? "Hide" : "Show";
+        pwBtn.setAttribute("aria-pressed", String(showPw));
+        pwBtn.setAttribute("aria-label", showPw ? "Hide password" : "Show password");
+      }
+      return;
+    }
+    if (e.target === o || e.target.closest("[data-close]")) closeSheet(o);
+  });
+  document.body.appendChild(o);
+  document.body.style.overflow = "hidden";
+  queueMicrotask(() => {
+    if (!o.isConnected) return;
+    if (!o.contains(document.activeElement)) {
+      const first = focusables(o)[0] || o.querySelector(".sheet");
+      first?.focus();
+    }
+  });
+  return o;
+}
+function closeSheet(o) {
+  if (!o || !o.isConnected) return;
+  const prev = o._prevFocus;
+  o.remove();
+  if (!document.querySelector(".overlay")) document.body.style.overflow = "";
+  if (prev && typeof prev.focus === "function" && document.contains(prev)) prev.focus();
+  o.onclose?.();
+}
+function topSheet() { const all = document.querySelectorAll(".overlay"); return all[all.length - 1]; }
+
+document.addEventListener("keydown", e => {
+  const top = topSheet();
+  if (top) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeSheet(top);
+      return;
+    }
+    if (e.key === "Tab") {
+      const list = focusables(top);
+      if (!list.length) {
+        e.preventDefault();
+        top.querySelector(".sheet")?.focus();
+        return;
+      }
+      const first = list[0], last = list[list.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !top.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+  }
+  if ((e.key === "Enter" || e.key === " ") && e.target?.matches?.('[role="button"][data-act="toggle"]')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+
+function askConfirm(message, okLabel = "OK", danger = false) {
+  return new Promise(resolve => {
+    const o = openSheet("", `<p></p><div class="btns"><button type="button" class="btn" data-a="no">Cancel</button>
+      <button type="button" class="btn ${danger ? "danger" : "primary"}" data-a="yes"></button></div>`, { dialog: true });
+    o.querySelector("p").textContent = message;
+    o.querySelector('[data-a="yes"]').textContent = okLabel;
+    o.onclose = () => resolve(false);
+    o.addEventListener("click", e => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (!a) return;
+      o.onclose = null;
+      closeSheet(o);
+      resolve(a === "yes");
+    });
+  });
+}
+
+// ======================================================================
+// API & Ephemeral Session Auth
+// ======================================================================
+const S = { stats: null, devices: null, queries: [], lists: null, customDns: [], scan: null, online: true };
+sessionStorage.removeItem("planck-admin"); // migrate away from legacy plaintext password storage
+let authToken = sessionStorage.getItem("planck-token") || "";
+class Cancelled extends Error {}
+
+// auth: false = no token; true = prompt if needed; "optional" = send token if unlocked, never prompt
+async function api(path, body, auth = false) {
+  const opts = { method: body ? "POST" : "GET", headers: {} };
+  if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  if (auth === "optional") {
+    if (!authToken) return null;
+    opts.headers["X-Session-Token"] = authToken;
+  } else if (auth) {
+    if (!authToken && !(await unlock())) throw new Cancelled();
+    opts.headers["X-Session-Token"] = authToken;
+  }
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (auth === "optional" && r.status === 401) {
+    setAuth("");
+    return null;
+  }
+  if (auth === true && r.status === 401) {
+    setAuth("");
+    if (await unlock("Your session expired or password changed. Enter the admin password.")) return api(path, body, auth);
+    throw new Cancelled();
+  }
+  if (!r.ok) throw new Error(j.error || `Planck answered ${r.status}`);
+  return j;
+}
+
+async function loginSession(password) {
+  const r = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Planck answered ${r.status}`);
+  const tok = j.token || r.headers.get("X-Session-Token") || "";
+  if (!tok) throw new Error("No session token received.");
+  return tok;
+}
+
+function setAuth(tok) {
+  authToken = tok || "";
+  if (authToken) sessionStorage.setItem("planck-token", authToken); else sessionStorage.removeItem("planck-token");
+  if (!authToken) {
+    S.lists = null;
+    S.devices = null;
+    S.queries = [];
+    S.customDns = [];
+  }
+  renderHome();
+  renderSettings();
+  if (view === "activity") renderFeed();
+  if (view === "devices") renderDevices();
+  if (authToken) {
+    refresh();
+    refreshDevices();
+    refreshQueries();
+    loadCustomDns();
+  }
+}
+
+// Runs an admin request, then shows its message. Returns the reply, or null if it failed.
+async function act(body, path = "/api/action") {
+  try {
+    const j = await api(path, body, true);
+    if (j.message) toast(j.message);
+    return j;
+  } catch (e) {
+    if (!(e instanceof Cancelled)) toast(e.message, false);
+    return null;
+  }
+}
+
+// Authenticates via POST /api/auth/login and loads settings without storing plaintext password
+function unlock(reason = "") {
+  return new Promise(resolve => {
+    const o = openSheet("Admin password", `
+      <p class="note" style="margin:0 2px 14px">${esc(reason || "Changing Planck's settings needs the admin password.")}</p>
+      <form id="unlockForm">
+        <div class="field">${pwInput("unlockPw", 'autocomplete="current-password" placeholder="Admin password"')}</div>
+        <div class="err" id="unlockErr"></div>
+        <button class="btn primary block" id="unlockBtn">Unlock</button>
+      </form>`);
+    o.onclose = () => resolve(false);
+    setTimeout(() => $("unlockPw")?.focus(), 50);
+    $("unlockForm").onsubmit = async e => {
+      e.preventDefault();
+      const pw = $("unlockPw").value;
+      if (!pw) return;
+      $("unlockBtn").disabled = true;
+      $("unlockErr").textContent = "";
+      try {
+        const tok = await loginSession(pw);
+        const r = await fetch("/api/lists", { headers: { "X-Session-Token": tok } });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { $("unlockErr").textContent = j.error || "Couldn't load settings."; $("unlockBtn").disabled = false; return; }
+        S.lists = j;
+        setAuth(tok);
+        o.onclose = null;
+        closeSheet(o);
+        resolve(true);
+      } catch (err) {
+        $("unlockErr").textContent = err.message || "Can't reach Planck.";
+        $("unlockBtn").disabled = false;
+      }
+    };
+  });
+}
+
+async function lockSettings() {
+  const tok = authToken;
+  setAuth("");
+  toast("Settings locked.");
+  if (tok) {
+    fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Session-Token": tok },
+      body: "{}",
+    }).catch(() => {});
+  }
+}
+
+async function loadLists() {
+  try { S.lists = await api("/api/lists", null, true); renderSettings(); return true; }
+  catch (e) { if (!(e instanceof Cancelled)) toast(e.message, false); return false; }
+}
+
+// ======================================================================
+// Who owns a tracker domain. Unknown domains are grouped by their site name.
+// ======================================================================
+const COMPANIES = [
+  ["Google", "Ads & analytics", "#4285f4", "doubleclick.net googlesyndication.com googleadservices.com google-analytics.com googletagmanager.com googletagservices.com app-measurement.com crashlytics.com admob.com 2mdn.net adservice.google.com firebaselogging-pa.googleapis.com imasdk.googleapis.com pagead2.googlesyndication.com gvt1.com gvt2.com gvt3.com app-analytics-services.com adtrafficquality.google fundingchoicesmessages.google.com"],
+  ["Meta", "Facebook & Instagram tracking", "#0866ff", "facebook.com facebook.net fbcdn.net instagram.com fbsbx.com whatsapp.net fb"],
+  ["Amazon", "Ads & device metrics", "#ff9900", "amazon-adsystem.com device-metrics-us.amazon.com device-metrics-us-2.amazon.com unagi.amazon.com mads.amazon.com"],
+  ["Microsoft", "Telemetry & ads", "#00a4ef", "data.microsoft.com telemetry.microsoft.com clarity.ms msads.net adnxs.com bat.bing.com"],
+  ["Samsung", "TV ads & telemetry", "#1428a0", "samsungads.com samsungacr.com ads.samsung.com"],
+  ["LG", "TV ads & tracking", "#a50034", "lgads.tv lgsmartad.com lgtvsdp.com alphonso.tv"],
+  ["Roku", "TV ads & logs", "#6c3c97", "ads.roku.com logs.roku.com"],
+  ["ByteDance", "TikTok analytics & ads", "#ff2d55", "byteoversea.com tiktokv.com ibytedtos.com analytics.tiktok.com ads.tiktok.com pangle.io bytedance.com"],
+  ["Apple", "Ads & metrics", "#8e8e93", "iadsdk.apple.com api-adservices.apple.com xp.apple.com metrics.icloud.com"],
+  ["X (Twitter)", "Ads & analytics", "#64748b", "ads-twitter.com analytics.twitter.com ads-api.twitter.com"],
+  ["Snap", "Ads & analytics", "#e6c700", "tr.snapchat.com sc-analytics.appspot.com"],
+  ["Yandex", "Ads & analytics", "#fc3f1d", "mc.yandex.ru an.yandex.ru appmetrica.yandex.net adfox.ru"],
+  ["Xiaomi", "Ads & analytics", "#ff6900", "ad.xiaomi.com tracking.miui.com mistat.xiaomi.com mistat.intl.xiaomi.com"],
+  ["Adobe", "Analytics", "#fa0f00", "omtrdc.net demdex.net 2o7.net everesttech.net"],
+  ["Oracle", "Ad measurement", "#c74634", "moatads.com bluekai.com addthis.com"],
+  ["Criteo", "Retargeting ads", "#f26722", "criteo.com criteo.net"],
+  ["Taboola", "Sponsored content", "#2f4ead", "taboola.com"],
+  ["Outbrain", "Sponsored content", "#f58220", "outbrain.com"],
+  ["AppsFlyer", "App install tracking", "#14b8a6", "appsflyer.com appsflyersdk.com"],
+  ["Adjust", "App install tracking", "#0ea5e9", "adjust.com adjust.io"],
+  ["Branch", "App link tracking", "#475569", "branch.io"],
+  ["Kochava", "App install tracking", "#6366f1", "kochava.com"],
+  ["Singular", "App install tracking", "#7c3aed", "singular.net"],
+  ["Unity", "Mobile game ads", "#334155", "unityads.unity3d.com"],
+  ["AppLovin", "Mobile ads", "#0a6cf2", "applovin.com applvn.com"],
+  ["ironSource", "Mobile ads", "#31a8ff", "supersonicads.com ironsrc.com ironsrc.mobi"],
+  ["Smadex", "Mobile ad exchange", "#e11d48", "smadex.com"],
+  ["Moloco", "Mobile ads", "#2563eb", "moloco.com adsmoloco.com"],
+  ["InMobi", "Mobile ads", "#f59e0b", "inmobi.com"],
+  ["Liftoff", "Mobile ads", "#9333ea", "vungle.com liftoff.io"],
+  ["Mintegral", "Mobile ads", "#0891b2", "mintegral.com rayjump.com mtgglobals.com"],
+  ["Chartboost", "Mobile game ads", "#16a34a", "chartboost.com"],
+  ["Hotjar", "Session recording", "#fd3a5c", "hotjar.com"],
+  ["Mixpanel", "Product analytics", "#7856ff", "mixpanel.com"],
+  ["Amplitude", "Product analytics", "#1f6bff", "amplitude.com"],
+  ["Segment", "Analytics pipeline", "#52bd94", "segment.io segment.com"],
+  ["Braze", "Marketing messages", "#475569", "braze.com appboy.com"],
+  ["OneSignal", "Push & analytics", "#e54b4d", "onesignal.com"],
+  ["comScore", "Audience measurement", "#0284c7", "scorecardresearch.com"],
+  ["Nielsen", "Audience measurement", "#0369a1", "imrworldwide.com"],
+  ["Quantcast", "Audience tracking", "#334155", "quantserve.com quantcount.com"],
+  ["New Relic", "App monitoring", "#1ce783", "nr-data.net"],
+  ["The Trade Desk", "Ad buying", "#0b84ff", "adsrvr.org"],
+  ["PubMatic", "Ad exchange", "#2b6cb0", "pubmatic.com"],
+  ["Magnite", "Ad exchange", "#d946ef", "rubiconproject.com"],
+  ["OpenX", "Ad exchange", "#0d9488", "openx.net"],
+  ["Index Exchange", "Ad exchange", "#4f46e5", "casalemedia.com indexww.com"],
+  ["MediaMath", "Ad buying", "#ea580c", "mathtag.com"],
+  ["Yahoo", "Ads & analytics", "#6001d2", "advertising.com ads.yahoo.com analytics.yahoo.com"],
+  ["Pinterest", "Ad tracking", "#e60023", "ct.pinterest.com log.pinterest.com"],
+  ["LinkedIn", "Ad tracking", "#0a66c2", "ads.linkedin.com snap.licdn.com"],
+  ["DoubleVerify", "Ad verification", "#0f766e", "doubleverify.com"],
+  ["IAS", "Ad verification", "#b45309", "adsafeprotected.com"],
+  ["ID5", "Ad identity tracking", "#2563eb", "id5-sync.com"],
+  ["33Across", "Ad identity tracking", "#f97316", "33across.com"],
+  ["Cloudflare", "Web analytics", "#f38020", "cloudflareinsights.com"],
+].map(([name, cat, color, domains]) => ({ name, cat, color, domains: domains.split(" ") }));
+const SUFFIX = new Map();
+COMPANIES.forEach(c => c.domains.forEach(d => SUFFIX.set(d, c)));
+const SECOND_LEVEL = /^(co|com|net|org|gov|ac|edu)\.[a-z]{2}$/;
+const PALETTE = ["#3a3a40", "#44444b", "#4d4d55", "#38383e", "#505058", "#3f3f46"];
+
+function companyOf(domain) {
+  const labels = domain.toLowerCase().split(".");
+  for (let i = 0; i < labels.length; i++) {
+    const c = SUFFIX.get(labels.slice(i).join("."));
+    if (c) return c;
+  }
+  const n = SECOND_LEVEL.test(labels.slice(-2).join(".")) ? 3 : 2;
+  const site = labels.slice(-n).join(".");
+  let h = 0;
+  for (const ch of site) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return { name: site, cat: "Other ad & tracker domains", color: PALETTE[h % PALETTE.length], other: true };
+}
+function companyTotals() {
+  const by = new Map();
+  for (const { domain, count } of S.devices?.blocked || []) {
+    const c = companyOf(domain);
+    const t = by.get(c.name) || { ...c, n: 0, sites: new Set() };
+    t.n += count;
+    t.sites.add(domain);
+    by.set(c.name, t);
+  }
+  return [...by.values()].sort((a, b) => b.n - a.n);
+}
+
+// ======================================================================
+// Devices: names come from the user (the DHCP server doesn't keep hostnames)
+// ======================================================================
+function deviceName(ip) {
+  const d = S.devices?.devices?.find(x => x.ip === ip);
+  return d?.name || ip;
+}
+function deviceIcon(name, ip) {
+  const n = (name || "").toLowerCase();
+  if (S.stats && S.stats.operating_mode === "home" && ip && ip === gatewayGuess()) return "i-router";
+  if (/\btv\b|roku|fire ?stick|chromecast|apple tv|bravia|shield/.test(n)) return "i-tv";
+  if (/phone|pixel|galaxy|android|oneplus|redmi|xiaomi/.test(n)) return "i-phone";
+  if (/mac|laptop|\bpc\b|book|windows|desktop|thinkpad|surface|ipad|tablet/.test(n)) return "i-laptop";
+  if (/echo|alexa|homepod|speaker|nest|sonos/.test(n)) return "i-speaker";
+  if (/router|gateway|modem/.test(n)) return "i-router";
+  return "i-devices";
+}
+// In Home mode, prefer the configured gateway IP before falling back to .1
+function gatewayGuess() {
+  if (S.lists?.home_gateway) return S.lists.home_gateway;
+  const ip = S.stats?.upstream_ip || "";
+  return ip.replace(/\.\d+$/, ".1");
+}
+function niceDeviceLabel(d) {
+  if (d.name) return d.name;
+  if (d.ip === S.stats?.your_ip) return "This device";
+  if (S.stats?.operating_mode === "home" && d.ip === gatewayGuess()) return "Router";
+  return d.ip;
+}
+
+// ======================================================================
+// Rendering: Overview
+// ======================================================================
+function heroState(s) {
+  if (!S.online) return ["bad", "Can't reach Planck"];
+  if (s.blocklist_count === 0) return s.is_updating ? ["warn", "Downloading blocklist…"] : ["bad", "No blocklist yet"];
+  if (s.portal_login_active) return ["warn", `Sign-in mode · ${mmss(s.portal_remaining_sec)}`];
+  if (s.blocking_paused) return ["warn", `Paused · ${mmss(s.pause_remaining_sec)} left`];
+  if (s.operating_mode === "travel" && !s.upstream_connected) return ["warn", "Protected · not online"];
+  return ["good", s.is_updating ? "Protected · updating list" : "Protected"];
+}
+
+let shownBlocked = -1;
+function renderHome() {
+  const s = S.stats;
+  if (!s) return;
+  const [level, text] = heroState(s);
+  $("statusDot").className = "dot" + (level === "good" ? "" : " " + level);
+  $("statusText").textContent = text;
+  $("uptimePill").textContent = "Up " + dur(s.uptime_sec);
+
+  // Ring: share of all lookups that were blocked (a full ring would be 100%)
+  const pct = s.total_queries ? s.blocked_queries / s.total_queries : 0;
+  $("ring").style.strokeDashoffset = 326.7 * (1 - pct);
+  if (s.blocked_queries !== shownBlocked) {
+    countUp($("blockedNum"), shownBlocked < 0 ? 0 : shownBlocked, s.blocked_queries);
+    shownBlocked = s.blocked_queries;
+  }
+  $("pct").textContent = (pct * 100 < 10 && pct > 0 ? (pct * 100).toFixed(1) : Math.round(pct * 100)) + "%";
+  $("devCount").textContent = S.devices ? S.devices.devices.length : "–";
+  $("listCount").textContent = compact(s.blocklist_count);
+
+  const cachePct = Number(s.cache_hit_percent || 0);
+  $("cachePct").textContent = (cachePct < 10 && cachePct > 0 ? cachePct.toFixed(1) : Math.round(cachePct)) + "%";
+  $("cacheSub").textContent = `${compact(s.cache_hits || 0)} cached`;
+  $("localDns").textContent = compact(s.local_dns_queries || 0);
+  const dp = dnsPrivacy(s);
+  $("dotState").textContent = dp.short || "–";
+  $("dotSub").textContent = s.encrypted_dns?.server ? s.encrypted_dns.server : "DNS privacy";
+
+  const paused = s.blocking_paused || s.portal_login_active;
+  $("actionsLabel").textContent = paused ? "Blocking is paused" : "Pause blocking";
+  $("heroActions").innerHTML = (paused
+    ? `<button class="btn primary span2" data-act="${s.portal_login_active ? "portal_end" : "resume"}">${icon("i-play")}Resume blocking</button>`
+    : `<button class="btn" data-act="pause" data-sec="300">${icon("i-pause")}5 min</button>
+       <button class="btn" data-act="pause" data-sec="3600">${icon("i-pause")}1 hour</button>`) +
+    `<button class="btn" data-act="reload" ${s.is_updating ? "disabled" : ""}>${icon("i-refresh")}${s.is_updating ? "Updating" : "Update"}</button>`;
+
+  // Top bar pills: Mode, Battery (when present), Lock/Unlock status
+  const mode = s.operating_mode === "travel"
+    ? `${icon("i-plane")}${s.upstream_connected ? "Travel · " + esc(s.upstream_ssid) : "Travel · offline"}`
+    : `${icon("i-home")}Home network`;
+  let pills = `<button class="pill" data-act="sheet" data-sheet="mode">${mode}</button>`;
+  if (s.is_battery) pills += `<span class="pill">${icon("i-battery")}${s.battery_percent}%</span>`;
+  pills += authToken
+    ? `<button class="pill" data-act="lock" aria-label="Settings unlocked, tap to lock">${icon("i-unlock")}Unlocked</button>`
+    : `<button class="pill" data-act="unlock" aria-label="Settings locked, tap to unlock">${icon("i-lock")}Locked</button>`;
+  $("pills").innerHTML = pills;
+
+  // Banners: captive portal, unencrypted DNS, offline hotspot
+  let b = "";
+  if (s.portal_login_active) {
+    b += banner("info", "Sign-in mode is on", `Blocking is off for ${mmss(s.portal_remaining_sec)} so the Wi-Fi's login page can load.`,
+      `<button class="btn" data-act="portal_end">Resume blocking</button>`);
+  } else if (s.captive_portal_detected) {
+    b += banner("", "This Wi-Fi wants you to sign in",
+      "Hotel and café login pages often break with ads blocked. Pause blocking for 5 minutes, then open any website to sign in.",
+      `<button class="btn primary" data-act="portal">Pause 5 min to sign in</button>`);
+  }
+  const e = s.encrypted_dns;
+  if (e?.enabled && e.available && !e.active && !e.paused && !s.captive_portal_detected && !s.portal_login_active
+      && s.upstream_connected && e.plain_for_sec >= 300) {
+    b += banner("", "Lookups aren't encrypted right now",
+      `Planck hasn't reached ${e.server} over TLS for ${dur(e.plain_for_sec)}, so it's sending plain DNS to keep you online. This network may block encrypted DNS (port 853). Planck keeps trying.`, "");
+  }
+  if (s.operating_mode === "travel" && !s.upstream_connected) {
+    b += banner("info", "Planck isn't online yet", "Choose the Wi-Fi Planck should use for internet.",
+      `<button class="btn primary" data-act="sheet" data-sheet="travel">Choose Wi-Fi</button>`);
+  }
+  $("banners").innerHTML = b;
+
+  $("foot").textContent = `Planck ${s.version || ""} · ${compact(s.blocklist_count)} domains`;
+  renderCompanies();
+  renderDevicesMini();
+  renderInsight();
+}
+function banner(kind, title, text, btn) {
+  return `<div class="card banner ${kind}"><div style="flex:1 1 220px"><b>${esc(title)}</b><div class="sub">${esc(text)}</div></div>${btn}</div>`;
+}
+function countUp(el, from, to) {
+  if (reduceMotion() || to - from > 1e6) { el.textContent = fmt(to); return; }
+  const t0 = performance.now(), d = from === 0 ? 1100 : 600;
+  (function tick(t) {
+    const k = Math.min((t - t0) / d, 1), e = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(Math.round(from + (to - from) * e));
+    if (k < 1) requestAnimationFrame(tick);
+  })(t0);
+}
+function windowText() {
+  const d = S.devices;
+  if (!d || !d.log_entries) return "";
+  return `last ${fmt(d.log_entries)} lookups (${dur(d.log_window_sec)})`;
+}
+function companyRows(list, max) {
+  if (!list.length) return `<div class="empty">Nothing blocked yet.</div>`;
+  const top = list[0].n;
+  return list.slice(0, max).map(c => `
+    <div class="row">
+      <div class="av" style="background:${c.color}">${esc((c.name?.[0] || "?").toUpperCase())}</div>
+      <div class="main"><div class="name">${esc(c.name)}</div><div class="meta">${esc(c.cat)}${c.sites.size > 1 ? ` · ${c.sites.size} domains` : ""}</div>
+        <div class="bar"><i style="width:${(c.n / top * 100).toFixed(1)}%"></i></div></div>
+      <div class="count">${fmt(c.n)}<small>blocked</small></div>
+    </div>`).join("");
+}
+function renderCompanies() {
+  if (!authToken) {
+    $("companiesSub").textContent = "Blocked lookups by company";
+    $("companies").innerHTML = `<div class="empty">Settings are locked. <button class="link" data-act="unlock">Unlock</button> to see trackers.</div>`;
+    return;
+  }
+  if (!S.devices) return;
+  $("companiesSub").textContent = "Blocked lookups by company" + (windowText() ? " · " + windowText() : "");
+  $("companies").innerHTML = companyRows(companyTotals(), 6);
+}
+function deviceRow(d) {
+  const label = niceDeviceLabel(d);
+  const top = d.top_blocked?.[0] ? companyOf(d.top_blocked[0].domain).name : "";
+  const share = d.total ? Math.round(d.blocked / d.total * 100) : 0;
+  return `<div class="row">
+      <div class="av dev">${icon(deviceIcon(label, d.ip))}</div>
+      <div class="main"><div class="name">${esc(label)}${d.ip === S.stats?.your_ip ? `<span class="you">YOU</span>` : ""}</div>
+        <div class="meta">${top ? "most blocked: " + esc(top) : "nothing blocked yet"}</div></div>
+      <div class="count">${fmt(d.blocked)}<small>${share}% blocked</small></div>
+    </div>`;
+}
+function renderDevicesMini() {
+  if (!authToken) {
+    $("devicesMini").innerHTML = `<div class="empty">Settings are locked. <button class="link" data-act="unlock">Unlock</button> to see devices.</div>`;
+    return;
+  }
+  if (!S.devices) return;
+  const list = S.devices.devices;
+  $("devicesMini").innerHTML = list.length ? list.slice(0, 4).map(deviceRow).join("") : `<div class="empty">No lookups yet.</div>`;
+}
+let insightText = "";
+function renderInsight() {
+  const el = $("insight");
+  const d = S.devices?.devices?.find(x => x.top_blocked?.length);
+  if (!d) { el.classList.add("hidden"); return; }
+  const top = d.top_blocked[0];
+  const co = companyOf(top.domain);
+  const who = niceDeviceLabel(d);
+  const whoText = who === d.ip ? `The device at ${who}` : who === "This device" ? "This device" : `Your ${who}`;
+  const target = co.other ? co.name : `${co.name} trackers`;
+  const when = S.devices.log_window_sec ? ` in the last ${dur(S.devices.log_window_sec)}` : "";
+  insightText = `${whoText} tried to reach ${target} ${fmt(top.count)} times${when}. Planck blocked every one.`;
+  el.innerHTML = `<div style="flex:1 1 220px">
+      <div class="big">${esc(whoText)} tried to reach <em>${esc(target)}</em> <em>${fmt(top.count)} times</em>${esc(when)}.</div>
+      <div class="sub">Planck blocked every one of them.</div></div>
+    <button class="btn" data-act="share">${icon("i-share")}Share</button>`;
+  el.classList.remove("hidden");
+}
+async function share() {
+  const text = insightText + " (Planck, a pocket ad blocker: github.com/msfbeast/planck)";
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  // The clipboard API needs HTTPS, which the dashboard doesn't have
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.cssText = "position:fixed;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (ok) toast("Copied. Paste it anywhere.");
+  else openSheet("Share", `<p class="note">Copy this:</p><textarea class="input" readonly>${esc(text)}</textarea>`);
+}
+async function companiesSheet() {
+  if (!authToken && !(await unlock())) return;
+  if (!S.devices) await refreshDevices();
+  const list = companyTotals();
+  openSheet("Who's tracking you", `<p class="note" style="margin-top:0">Blocked lookups by company, ${esc(windowText() || "recently")}. Planck keeps the last ${fmt(S.devices?.log_entries || 0)} lookups in memory.</p>
+    <div class="card" style="padding:6px 14px">${companyRows(list, 100)}</div>`);
+}
+
+// ======================================================================
+// Rendering: Activity
+// ======================================================================
+let feedFilter = "all", openKey = "", queryPage = 0, queryLimit = 50, queryTotal = 0, queryClient = "";
+const STATUS = ["blocked", "allowed", "cached", "local"]; // blocked, forwarded, cache hit, local name
+function queryApiUrl(limit = queryLimit, offset = queryPage * queryLimit) {
+  const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (feedFilter !== "all") p.set("status", feedFilter);
+  const q = $("search")?.value.trim();
+  if (q) p.set("q", q);
+  if (queryClient) p.set("client", queryClient);
+  return "/api/queries?" + p.toString();
+}
+function syncClientFilterOptions() {
+  const sel = $("clientFilter");
+  if (!sel) return;
+  const devs = S.devices?.devices || [];
+  const opts = [`<option value="">All devices</option>`]
+    .concat(devs.map(d => `<option value="${esc(d.ip)}">${esc(niceDeviceLabel(d))}</option>`));
+  if (S.queries.some(q => q.client_ip === "Local")) {
+    opts.push(`<option value="Local">Planck (Local)</option>`);
+  }
+  const prev = queryClient;
+  sel.innerHTML = opts.join("");
+  sel.value = prev;
+  if (sel.value !== prev && prev) {
+    sel.innerHTML += `<option value="${esc(prev)}">${esc(prev)}</option>`;
+    sel.value = prev;
+  }
+}
+function renderFeed() {
+  if (!authToken) {
+    $("feed").innerHTML = `<div class="empty" style="padding:18px 8px">Activity is locked. <button class="link" data-act="unlock">Unlock</button> with the admin password to view recent lookups.</div>`;
+    $("feedPager").classList.add("hidden");
+    return;
+  }
+  const q = $("search").value.trim().toLowerCase();
+  const label = { blocked: "Blocked", allowed: "Allowed", cached: "Cached", local: "Local" };
+  let html = "", last = "";
+  S.queries.forEach((e, idx) => {
+    const st = STATUS[e.status] || "allowed";
+    if (feedFilter !== "all" && !(st === feedFilter || (feedFilter === "allowed" && st !== "blocked"))) return;
+    const dev = e.client_ip === "Local" ? "Planck" : deviceName(e.client_ip);
+    if (queryClient && e.client_ip !== queryClient) return;
+    const co = st === "blocked" ? companyOf(e.domain) : null;
+    if (q && !(e.domain + " " + dev + " " + e.client_ip + " " + (co?.name || "")).toLowerCase().includes(q)) return;
+    const when = e.time_ago < 60 ? "Just now" : e.time_ago < 3600 ? `${Math.floor(e.time_ago / 60)} min ago` : `${Math.floor(e.time_ago / 3600)} h ago`;
+    if (when !== last) { html += `<div class="group-label">${when}</div>`; last = when; }
+    const key = `${e.timestamp ?? e.time_ago ?? ""}|${idx}`;
+    const isOpen = key === openKey;
+    const actions = st === "blocked"
+      ? `<button class="btn small" data-act="allow" data-domain="${esc(e.domain)}">Always allow ${esc(e.domain)}</button>`
+      : st === "local" ? `<button class="btn small" data-act="sheet" data-sheet="localdns">Edit local names</button>`
+      : `<button class="btn small danger" data-act="block" data-domain="${esc(e.domain)}">Always block ${esc(e.domain)}</button>`;
+    html += `<div class="item${isOpen ? " open" : ""}" data-key="${esc(key)}">
+      <div class="row" data-act="toggle" role="button" tabindex="0" aria-expanded="${isOpen}">
+        <div class="av dev">${icon(deviceIcon(dev, e.client_ip))}</div>
+        <div class="main"><div class="name mono">${esc(e.domain)}</div>
+          <div class="meta">${esc(dev)} · <span class="mono">${esc(e.qtype || "A")}</span>${co && !co.other ? `<span class="tag">${esc(co.name)}</span>` : ""}</div></div>
+        <span class="state ${st}">${label[st]}</span>
+      </div>
+      <div class="row-actions">${actions}</div>
+    </div>`;
+  });
+  $("feed").innerHTML = html || `<div class="empty">${queryTotal || S.queries.length ? "Nothing matches." : "No lookups yet."}</div>`;
+
+  const pager = $("feedPager");
+  const total = Math.max(queryTotal, S.queries.length);
+  if (total > queryLimit || queryPage > 0) {
+    const start = queryPage * queryLimit + (S.queries.length ? 1 : 0);
+    const end = queryPage * queryLimit + S.queries.length;
+    $("feedPagerInfo").textContent = S.queries.length ? `Showing ${fmt(start)}–${fmt(end)} of ${fmt(total)}` : `Page ${queryPage + 1}`;
+    $("feedPrev").disabled = queryPage === 0;
+    $("feedNext").disabled = (queryPage + 1) * queryLimit >= total;
+    pager.classList.remove("hidden");
+  } else {
+    pager.classList.add("hidden");
+  }
+}
+
+async function exportQueries(format) {
+  if (!authToken && !(await unlock())) return;
+  try {
+    const rows = await api(queryApiUrl(500, 0), null, true);
+    if (!rows.length) { toast("No matching queries to export.", false); return; }
+    const label = ["Blocked", "Forwarded", "Cached", "Local"];
+    let blob, filename;
+    if (format === "json") {
+      blob = new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" });
+      filename = "planck-queries.json";
+    } else {
+      const csvCell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = ["domain,client_ip,device,qtype,status,time_ago_sec,timestamp"];
+      for (const r of rows) {
+        const dev = r.client_ip === "Local" ? "Planck" : deviceName(r.client_ip);
+        lines.push([r.domain, r.client_ip, dev, r.qtype || "", label[r.status] || r.status, r.time_ago, r.timestamp ?? ""].map(csvCell).join(","));
+      }
+      blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+      filename = "planck-queries.csv";
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported ${fmt(rows.length)} lookups.`);
+  } catch (e) {
+    if (!(e instanceof Cancelled)) toast(e.message, false);
+  }
+}
+
+// ======================================================================
+// Rendering: Devices
+// ======================================================================
+function renderDevices() {
+  if (!authToken) {
+    $("devicesFull").innerHTML = `<div class="card banner info" style="grid-column:1/-1"><div><b>Devices are locked</b><div class="sub">Enter the admin password to see per-device activity and names.</div></div><button class="btn primary" data-act="unlock">${icon("i-lock")}Unlock</button></div>`;
+    $("devicesTip").textContent = "";
+    return;
+  }
+  if (!S.devices) {
+    $("devicesFull").innerHTML = `<div class="card empty">Loading…</div>`;
+    $("devicesTip").textContent = "";
+    return;
+  }
+  const list = S.devices.devices;
+  $("devicesFull").innerHTML = list.length ? list.map(d => {
+    const b = d.total ? d.blocked / d.total * 100 : 0;
+    const label = niceDeviceLabel(d);
+    const tops = (d.top_blocked || []).map(t => companyOf(t.domain).name).filter((v, i, a) => a.indexOf(v) === i);
+    return `<div class="card">
+      <div class="row" style="padding:0">
+        <div class="av dev">${icon(deviceIcon(label, d.ip))}</div>
+        <div class="main"><button class="name link" style="font-size:15px;color:var(--text);padding:0;max-width:100%;overflow:hidden;text-overflow:ellipsis"
+            data-act="rename" data-ip="${esc(d.ip)}">${esc(label)}</button>${d.ip === S.stats?.your_ip ? `<span class="you">YOU</span>` : ""}
+          <div class="meta">${esc(d.ip)} · ${d.last_seen_ago < 60 ? "active now" : dur(d.last_seen_ago) + " ago"}</div></div>
+        <div class="count">${Math.round(b)}%<small>blocked</small></div>
+      </div>
+      <div class="stack"><div class="b" style="width:${b}%"></div><div class="a" style="width:${100 - b}%"></div></div>
+      <div class="meta muted" style="font-size:13px">${fmt(d.blocked)} blocked of ${fmt(d.total)} lookups${tops.length ? ` · lately: <b style="color:var(--text)">${esc(tops.join(", "))}</b>` : ""}</div>
+    </div>`;
+  }).join("") : `<div class="card empty">No lookups yet. Devices show up here once they use Planck for DNS.</div>`;
+  const tips = [];
+  if (S.stats?.operating_mode === "home") tips.push("Only seeing your router? Your router is forwarding everyone's lookups. Set Planck's address as the DNS server in the router's DHCP (LAN) settings instead of its internet (WAN) DNS, so each device asks Planck directly.");
+  $("devicesTip").textContent = tips.join(" ");
+}
+function renameSheet(ip) {
+  const d = S.devices?.devices?.find(x => x.ip === ip);
+  const o = openSheet("Name this device", `<form id="renameForm">
+      <div class="field"><label for="rnName">Name</label><input class="input" id="rnName" maxlength="32" value="${esc(d?.name || "")}" placeholder="e.g. Living room TV">
+        <div class="hint">For the device at ${esc(ip)}. The name belongs to this address: if another device gets it later, the name moves with it. Leave empty to show the address again.</div></div>
+      <button class="btn primary block">Save</button></form>`);
+  setTimeout(() => $("rnName")?.focus(), 50);
+  $("renameForm").onsubmit = async e => {
+    e.preventDefault();
+    if (await act({ action: "name_device", ip, name: $("rnName").value.trim() })) { closeSheet(o); refreshDevices(); }
+  };
+}
+
+// ======================================================================
+// Rendering: Settings (in-place updates preserve focus across 3s polls)
+// ======================================================================
+const countLines = t => (t || "").split("\n").map(l => l.replace(/#.*/, "").trim()).filter(Boolean).length;
+const plural = (n, w) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
+function li(sheet, ic, color, title, value) {
+  return `<button class="li" data-act="sheet" data-sheet="${sheet}"><div class="ic" style="background:${color}">${icon(ic)}</div>
+    <div class="t">${esc(title)}</div><div class="v" data-val="${sheet}">${esc(value ?? "")}</div>${icon("i-chev", "chev")}</button>`;
+}
+function liSwitch(key, ic, color, title, on) {
+  return `<div class="li"><div class="ic" style="background:${color}">${icon(ic)}</div><div class="t">${esc(title)}</div>
+    <button class="switch" role="switch" aria-label="${esc(title)}" aria-checked="${on === undefined ? "mixed" : on}" data-act="switch" data-key="${key}"></button></div>`;
+}
+let lastSettingsAuth = null;
+function renderSettings() {
+  const s = S.stats, L = S.lists;
+  if (!s) return;
+  $("settingsSub").textContent = `Planck ${s.version} · up ${dur(s.uptime_sec)}`;
+  $("unlockCard").classList.toggle("hidden", !!authToken);
+
+  const travel = s.operating_mode === "travel";
+  const savedCount = s.saved_networks_count ?? (s.saved_networks || []).length;
+  const values = {
+    mode: travel ? "Travel hotspot" : "Home network",
+    home: L ? (L.home_ssid || "Not set") : "",
+    travel: travel && s.upstream_connected ? s.upstream_ssid : plural(savedCount, "saved network"),
+    blocklist: plural(s.blocklist_count, "domain"),
+    allow: L ? plural(countLines(L.allowlist), "domain") : "",
+    block: L ? plural(countLines(L.blacklist), "domain") : "",
+    admin: s.setup_required ? "Default, change it" : "",
+    hotspot: s.travel_ap_ssid,
+    localdns: S.customDns.length ? plural(S.customDns.length, "name") : "",
+    upstream: dnsPrivacy(s).short,
+    system: `${dur(s.uptime_sec)} up`,
+  };
+  const switches = {
+    block_subdomains: L?.block_subdomains,
+    encrypted_dns: L?.encrypted_dns,
+    low_power: !!s.low_power_mode,
+    led_blink: L?.led_blink,
+  };
+
+  const container = $("settingsList");
+  const unlocked = !!authToken;
+  if (container.childElementCount > 0 && lastSettingsAuth === unlocked) {
+    for (const [k, v] of Object.entries(values)) {
+      const el = container.querySelector(`[data-val="${k}"]`);
+      if (el && el.textContent !== String(v ?? "")) el.textContent = String(v ?? "");
+    }
+    for (const [k, v] of Object.entries(switches)) {
+      const sw = container.querySelector(`[data-act="switch"][data-key="${k}"]`);
+      const next = v === undefined ? "mixed" : String(!!v);
+      if (sw && sw.getAttribute("aria-checked") !== next) sw.setAttribute("aria-checked", next);
+    }
+    return;
+  }
+  lastSettingsAuth = unlocked;
+
+  container.innerHTML = `
+    <div class="group"><h3>Network</h3><div class="list">
+      ${li("mode", travel ? "i-plane" : "i-home", "var(--card-2)", "Mode", values.mode)}
+      ${li("home", "i-wifi", "var(--card-2)", "Home Wi-Fi", values.home)}
+      ${li("travel", "i-plane", "var(--card-2)", "Travel networks", values.travel)}
+    </div></div>
+    <div class="group"><h3>Blocking</h3><div class="list">
+      ${li("blocklist", "i-shield", "var(--card-2)", "Blocklists", values.blocklist)}
+      ${li("allow", "i-list", "var(--card-2)", "Always allow", values.allow)}
+      ${li("block", "i-list", "var(--card-2)", "Always block", values.block)}
+      ${liSwitch("block_subdomains", "i-globe", "var(--card-2)", "Also block subdomains", switches.block_subdomains)}
+    </div></div>
+    <div class="group"><h3>Security</h3><div class="list">
+      ${li("admin", "i-lock", "var(--card-2)", "Admin password", values.admin)}
+      ${li("hotspot", "i-wifi", "var(--card-2)", "Hotspot", values.hotspot)}
+      ${unlocked ? `<button class="li" data-act="lock"><div class="ic" style="background:var(--card-2)">${icon("i-lock")}</div><div class="t">Lock settings</div></button>` : ""}
+    </div></div>
+    <div class="group"><h3>Advanced</h3><div class="list">
+      ${li("localdns", "i-globe", "var(--card-2)", "Local DNS names", values.localdns)}
+      ${li("upstream", "i-globe", "var(--card-2)", "Upstream DNS", values.upstream)}
+      ${liSwitch("encrypted_dns", "i-lock", "var(--card-2)", "Encrypted DNS", switches.encrypted_dns)}
+      ${liSwitch("low_power", "i-bolt", "var(--card-2)", "Low power mode", switches.low_power)}
+      ${liSwitch("led_blink", "i-bolt", "var(--card-2)", "Blink LED on blocks", switches.led_blink)}
+      ${li("system", "i-chip", "var(--card-2)", "System & stats", values.system)}
+    </div></div>`;
+}
+
+// How lookups leave Planck: encrypted (DNS-over-TLS) or plain, and why
+function dnsPrivacy(s) {
+  const e = s?.encrypted_dns;
+  if (!e) return { short: "", long: "" };
+  if (!e.enabled) return { short: "Plain", long: "Encrypted DNS is off, so lookups Planck forwards are sent as plain DNS." };
+  if (!e.available) return { short: "Plain", long: "These servers don't support encryption in Planck. Cloudflare, Quad9, Google and AdGuard DNS do." };
+  if (e.paused) return { short: "Plain for now", long: "Plain DNS for a few minutes while the blocklist downloads. Encryption resumes after." };
+  if (e.active) return { short: "Encrypted", long: `Lookups Planck forwards are encrypted (DNS-over-TLS) to ${e.server}, so this network can't read or change them.` };
+  if (s.captive_portal_detected || s.portal_login_active) return { short: "Plain for now", long: "Plain DNS while this Wi-Fi's sign-in page is open. Encryption resumes after you sign in." };
+  return { short: "Plain for now", long: `Couldn't reach ${e.server} over TLS (port 853 may be blocked here), so lookups are sent as plain DNS for now. Planck keeps trying.` };
+}
+
+async function toggleSwitch(key) {
+  if (key === "low_power") {
+    const on = !S.stats.low_power_mode;
+    if (await act({ action: "set_low_power", enable: on })) { S.stats.low_power_mode = on; renderSettings(); }
+    return;
+  }
+  if (!S.lists && !(await loadLists())) return;
+  const on = !S.lists[key];
+  if (await act({ type: "settings", [key]: on }, "/api/lists")) { S.lists[key] = on; renderSettings(); }
+}
+
+const DOT_PRESETS = [
+  ["Cloudflare", "1.1.1.1", "1.0.0.1"],
+  ["Quad9", "9.9.9.9", "149.112.112.112"],
+  ["Google", "8.8.8.8", "8.8.4.4"],
+  ["AdGuard", "94.140.14.14", "94.140.15.15"],
+];
+
+// ---------- Settings sheets ----------
+const SHEETS = {
+  mode() {
+    const travel = S.stats.operating_mode === "travel";
+    const current = travel ? "travel" : "home";
+    const other = travel ? "home" : "travel";
+    let target = other;
+    const o = openSheet("Mode", `
+      ${choice("home", "i-home", "var(--card-2)", "At home", "Blocks ads for every device on your Wi-Fi. Point your router's DNS at Planck.", !travel)}
+      ${choice("travel", "i-plane", "var(--card-2)", "Travelling", "Planck makes its own Wi-Fi hotspot and ad-blocks hotel and café Wi-Fi for everything that joins it.", travel)}
+      <p class="note">Switching restarts Planck's Wi-Fi. Your phone will drop off and needs to reconnect.</p>
+      <button type="button" class="btn primary block" id="modeGo">Switch to ${travel ? "Home" : "Travel"} mode</button>`);
+    o.querySelectorAll("[data-choice]").forEach(b => {
+      b.onclick = () => {
+        const picked = b.dataset.choice;
+        o.querySelectorAll("[data-choice]").forEach(x => {
+          const sel = x === b;
+          x.classList.toggle("sel", sel);
+          x.setAttribute("aria-pressed", String(sel));
+        });
+        target = picked;
+        const go = $("modeGo");
+        if (picked === current) {
+          go.disabled = true;
+          go.textContent = `Currently in ${travel ? "Travel" : "Home"} mode`;
+        } else {
+          go.disabled = false;
+          go.textContent = `Switch to ${picked === "travel" ? "Travel" : "Home"} mode`;
+        }
+      };
+    });
+    $("modeGo").onclick = async () => {
+      if (target === current) return;
+      const msg = target === "travel"
+        ? `Switch to Travel mode?\n\nPlanck leaves your home Wi-Fi and starts the "${S.stats.travel_ap_ssid}" hotspot. Join it, then open http://192.168.4.1.`
+        : "Switch to Home mode?\n\nPlanck turns off its hotspot and joins your home Wi-Fi. Reconnect this phone to your home Wi-Fi, then open http://planck.local.";
+      if (!(await askConfirm(msg, "Switch"))) return;
+      if (await act({ action: "set_mode", mode: target })) closeSheet(o);
+    };
+  },
+  async home() {
+    if (!S.lists && !(await loadLists())) return;
+    const L = S.lists;
+    const o = openSheet("Home Wi-Fi", `
+      <p class="note" style="margin-top:0">The network Planck joins in Home mode. Saving while in Home mode restarts Planck.</p>
+      <form id="homeForm">
+        <div class="field"><label for="hSsid">Network name</label>
+          <div class="form-row"><input class="input" id="hSsid" maxlength="32" value="${esc(L.home_ssid)}" placeholder="Wi-Fi name (blank = none / build default)" autocomplete="off">
+          <button type="button" class="btn" style="flex:0 0 auto" id="hScan">${icon("i-wifi")}Nearby</button></div>
+          <div id="hNets"></div></div>
+        <div class="field"><label for="hPass">Password</label>${pwInput("hPass", `maxlength="63" placeholder="${L.home_password_set ? "Leave blank to keep the saved one" : "Blank for an open network"}" autocomplete="new-password"`)}</div>
+        <div class="section-title">Address (optional)</div>
+        <div class="field"><label for="hIp">Static IP</label><input class="input" id="hIp" value="${esc(L.home_static_ip)}" placeholder="Blank = automatic (DHCP)" inputmode="decimal">
+          <div class="hint">A fixed address is best for a DNS server, so your router can always find Planck.</div></div>
+        <div class="form-row"><div class="field"><label for="hGw">Gateway</label><input class="input" id="hGw" value="${esc(L.home_gateway)}" placeholder="192.168.1.1" inputmode="decimal"></div>
+          <div class="field"><label for="hSub">Subnet mask</label><input class="input" id="hSub" value="${esc(L.home_subnet)}" placeholder="255.255.255.0" inputmode="decimal"></div></div>
+        <button class="btn primary block">Save Home Wi-Fi</button>
+      </form>`);
+    $("hScan").onclick = () => pickNetwork($("hNets"), n => { $("hSsid").value = n.ssid; $("hPass").focus(); });
+    $("homeForm").onsubmit = async e => {
+      e.preventDefault();
+      const body = { action: "set_home_wifi", ssid: $("hSsid").value.trim(), static_ip: $("hIp").value.trim(),
+        gateway: $("hGw").value.trim(), subnet: $("hSub").value.trim() };
+      if ($("hPass").value) body.wifi_password = $("hPass").value;
+      const res = await act(body);
+      if (res) {
+        closeSheet(o);
+        if (!res.rebooting && S.stats?.operating_mode === "travel") loadLists();
+      }
+    };
+  },
+  travel() {
+    const s = S.stats, travel = s.operating_mode === "travel";
+    if (!authToken) {
+      const o = openSheet("Travel networks", `
+        <div class="card" style="box-shadow:none;padding:6px 16px">
+          <div class="kv"><span>Hotspot</span><b>${esc(s.travel_ap_ssid)}${travel ? " · 192.168.4.1" : " (off in Home mode)"}</b></div>
+          ${travel ? `<div class="kv"><span>Internet via</span><b>${s.upstream_connected ? esc(s.upstream_ssid) + ` · ${s.upstream_rssi} dBm` : "Not connected"}</b></div>
+          <div class="kv"><span>Saved networks</span><b>${fmt(s.saved_networks_count || 0)}</b></div>` : ""}
+        </div>
+        <p class="note">Unlock settings to view saved travel networks, connect to Wi-Fi, or forget networks.</p>
+        <button type="button" class="btn primary block" id="trUnlock">${icon("i-lock")}Unlock settings</button>`);
+      $("trUnlock").onclick = async () => { if (await unlock()) { closeSheet(o); await refresh(); SHEETS.travel(); } };
+      return;
+    }
+    const savedRows = (s.saved_networks || []).map(n => `<div class="row">
+        <div class="av dev">${icon("i-wifi")}</div><div class="main"><div class="name">${esc(n.ssid)}</div>
+        <div class="meta">${travel && s.upstream_connected && s.upstream_ssid === n.ssid ? "Connected" : "Saved"}</div></div>
+        ${travel ? `<button class="btn small" data-act="join_saved" data-ssid="${esc(n.ssid)}">Connect</button>` : ""}
+        <button class="btn small danger" data-act="forget" data-ssid="${esc(n.ssid)}">Forget</button></div>`).join("");
+    const o = openSheet("Travel networks", `
+      <div class="card" style="box-shadow:none;padding:6px 16px">
+        <div class="kv"><span>Hotspot</span><b>${esc(s.travel_ap_ssid)}${travel ? " · 192.168.4.1" : " (off in Home mode)"}</b></div>
+        ${travel ? `<div class="kv"><span>Internet via</span><b>${s.upstream_connected ? esc(s.upstream_ssid) + ` · ${s.upstream_rssi} dBm` : "Not connected"}</b></div>
+        <div class="kv"><span>Planck's address there</span><b class="mono">${s.upstream_connected ? esc(s.upstream_ip) : "–"}</b></div>
+        <div class="kv"><span>Devices on hotspot</span><b>${fmt(s.ap_clients)}</b></div>` : ""}
+      </div>
+      ${travel ? "" : `<p class="note">These are the networks Planck uses for internet in Travel mode. Switch to Travel mode to join one.</p>`}
+      <div class="section-title">Saved (Planck joins the strongest)</div>
+      <div class="card" style="padding:4px 14px">${savedRows || `<div class="empty">No saved networks yet.</div>`}</div>
+      ${travel ? `<div class="section-title">Join a network</div>
+        <button type="button" class="btn block" id="tScan">${icon("i-wifi")}Scan for Wi-Fi</button>
+        <div id="tNets" style="margin-top:10px"></div>
+        <form id="tJoin" class="hidden" style="margin-top:6px">
+          <div class="field"><label for="tSsid" id="tJoinLabel">Network name</label><input class="input" id="tSsid" maxlength="32" placeholder="Network name" autocomplete="off"></div>
+          <div class="field" id="tPassField"><label for="tPass">Password</label>${pwInput("tPass", 'maxlength="63" placeholder="Password (blank for open Wi-Fi)" autocomplete="new-password"')}
+            <div class="hint">Planck's hotspot moves to that network's channel, so your phone may drop off for a few seconds. If it does, rejoin ${esc(s.travel_ap_ssid)}.</div></div>
+          <button class="btn primary block">Join</button></form>
+        <button type="button" class="link" id="tManual" style="margin-top:12px">Enter a network name instead</button>` : ""}`);
+    if (!travel) return;
+    const showJoin = (ssid, open) => {
+      $("tJoin").classList.remove("hidden");
+      $("tSsid").value = ssid;
+      $("tPass").value = "";
+      $("tPassField").classList.toggle("hidden", !!open);
+      (ssid && !open ? $("tPass") : $("tSsid")).focus();
+    };
+    $("tScan").onclick = () => pickNetwork($("tNets"), n => showJoin(n.ssid, n.is_open));
+    $("tManual").onclick = () => showJoin("", false);
+    $("tJoin").onsubmit = async e => {
+      e.preventDefault();
+      const ssid = $("tSsid").value.trim();
+      if (!ssid) return;
+      if (await act({ action: "wifi_connect", ssid, wifi_password: $("tPass").value })) closeSheet(o);
+    };
+  },
+  blocklist() {
+    const s = S.stats;
+    const updated = s.blocklist_last_updated > 1.6e9 ? new Date(s.blocklist_last_updated * 1000).toLocaleString() : "";
+    const statusText = s.is_updating ? "Updating now…"
+      : s.blocklist_download_ok === false
+        ? (s.blocklist_count > 0 ? "Last update failed (using cached list)" : "Download failed (will retry)")
+      : s.blocklist_count === 0 ? "Not downloaded yet"
+      : s.blocklist_cache_save_ok === false ? "Active (flash cache save failed)"
+      : "Up to date";
+    const o = openSheet("Blocklists", `
+      <div class="card" style="box-shadow:none;padding:6px 16px">
+        <div class="kv"><span>Blocked domains</span><b>${fmt(s.blocklist_count)}</b></div>
+        ${updated ? `<div class="kv"><span>Last updated</span><b>${esc(updated)}</b></div>` : ""}
+        <div class="kv"><span>Status</span><b>${esc(statusText)}</b></div>
+      </div>
+      <p class="note">Planck downloads its configured blocklists and refreshes them on its own. Updating takes a minute or two, and blocking keeps working meanwhile.</p>
+      <button type="button" class="btn primary block" id="blGo" ${s.is_updating ? "disabled" : ""}>${icon("i-refresh")}Update now</button>`);
+    $("blGo").onclick = async () => { if (await act({ action: "reload" })) closeSheet(o); };
+  },
+  allow() { listEditor("allowlist", "Always allow", "Planck never blocks these, even if a blocklist has them. One domain per line; subdomains are included."); },
+  block() { listEditor("blacklist", "Always block", "Planck always blocks these and their subdomains. One domain per line."); },
+  admin() {
+    const o = openSheet("Admin password", `<form id="apForm">
+      <p class="note" style="margin-top:0">Protects Planck's settings. Only you need it; it isn't the hotspot password.</p>
+      <div class="field"><label for="ap1">New password</label>${pwInput("ap1", 'maxlength="64" autocomplete="new-password" placeholder="8 to 64 characters"')}</div>
+      <div class="field"><label for="ap2">Repeat it</label>${pwInput("ap2", 'maxlength="64" autocomplete="new-password"')}</div>
+      <div class="err" id="apErr"></div>
+      <button class="btn primary block">Change password</button></form>`);
+    $("apForm").onsubmit = async e => {
+      e.preventDefault();
+      const p = $("ap1").value;
+      $("apErr").textContent = p.length < 8 ? "Use at least 8 characters."
+        : p.length > 64 ? "Use at most 64 characters."
+        : p === "admin123" ? "Pick a password other than the default."
+        : p !== $("ap2").value ? "The passwords don't match." : "";
+      if ($("apErr").textContent) return;
+      if (await act({ type: "settings", new_password: p }, "/api/lists")) {
+        try { setAuth(await loginSession(p)); } catch { setAuth(""); }
+        closeSheet(o);
+      }
+    };
+  },
+  async hotspot() {
+    if (!S.lists && !(await loadLists())) return;
+    const o = openSheet("Hotspot", `<form id="hsForm">
+      <p class="note" style="margin-top:0">The Wi-Fi Planck creates in Travel mode. In Travel mode, the hotspot restarts after a second to apply changes; in Home mode, they apply next time Travel mode starts.</p>
+      <div class="field"><label for="hsName">Name</label><input class="input" id="hsName" maxlength="32" value="${esc(S.lists.travel_ap_ssid)}"></div>
+      <div class="field"><label for="hsPass">Password</label>${pwInput("hsPass", 'maxlength="63" autocomplete="new-password" placeholder="Leave blank to keep it"')}
+        <div class="hint">What phones and laptops type to join. 8 to 63 characters.</div></div>
+      <div class="err" id="hsErr"></div>
+      <button class="btn primary block">Save</button></form>`);
+    $("hsForm").onsubmit = async e => {
+      e.preventDefault();
+      const ssid = $("hsName").value.trim();
+      const pass = $("hsPass").value;
+      const err = !ssid || ssid.length > 32 ? "Hotspot name must be 1 to 32 characters."
+        : pass && (pass.length < 8 || pass.length > 63) ? "Hotspot password must be 8 to 63 characters." : "";
+      $("hsErr").textContent = err;
+      if (err) return;
+      const body = { type: "settings", travel_ap_ssid: ssid };
+      if (pass) body.travel_ap_password = pass;
+      if (await act(body, "/api/lists")) { closeSheet(o); await loadLists(); refresh(); }
+    };
+  },
+  async localdns() {
+    if (!authToken && !(await unlock())) return;
+    await loadCustomDns();
+    const rows = S.customDns.map(r => `<div class="row"><div class="main"><div class="name mono">${esc(r.domain)}</div>
+      <div class="meta mono">${esc(r.ip)}</div></div><button type="button" class="btn small danger" data-act="dns_del" data-domain="${esc(r.domain)}">Delete</button></div>`).join("");
+    const o = openSheet("Local DNS names", `
+      <p class="note" style="margin-top:0">Give devices on your network easy names, like <span class="mono">nas.home</span> for <span class="mono">192.168.1.100</span>. Planck answers these itself.</p>
+      <div class="card" style="padding:4px 14px">${rows || `<div class="empty">No names yet.</div>`}</div>
+      <div class="section-title">Add a name</div>
+      <form id="dnsForm"><div class="form-row">
+        <div class="field"><label for="dnsName">Domain</label><input class="input mono" id="dnsName" maxlength="253" placeholder="nas.home" autocomplete="off" autocapitalize="off"></div>
+        <div class="field"><label for="dnsIp">IPv4 address</label><input class="input mono" id="dnsIp" placeholder="192.168.1.100" inputmode="decimal"></div></div>
+        <button class="btn primary block">Add</button></form>`);
+    $("dnsForm").onsubmit = async e => {
+      e.preventDefault();
+      if (await act({ action: "add", domain: $("dnsName").value.trim(), ip: $("dnsIp").value.trim() }, "/api/custom_dns")) {
+        closeSheet(o); SHEETS.localdns();
+      }
+    };
+  },
+  async upstream() {
+    if (!S.lists && !(await loadLists())) return;
+    const presetHtml = DOT_PRESETS.map(([name, p1, p2]) =>
+      `<button type="button" class="chip${S.lists.upstream_primary === p1 ? " on" : ""}" data-p1="${p1}" data-p2="${p2}">${esc(name)} <span class="mono">${p1}</span></button>`
+    ).join("");
+    const o = openSheet("Upstream DNS", `<form id="upForm">
+      <p class="note" style="margin-top:0">Where Planck sends lookups it doesn't block. Use IPv4 addresses.</p>
+      <p class="note">${esc(dnsPrivacy(S.stats).long)}${S.stats?.encrypted_dns?.tls_queries ? ` ${fmt(S.stats.encrypted_dns.tls_queries)} lookups encrypted since restart${S.stats.encrypted_dns.plain_fallbacks ? `, ${fmt(S.stats.encrypted_dns.plain_fallbacks)} sent as plain DNS when TLS was slow` : ""}.` : ""}</p>
+      <div class="section-title" style="margin-top:8px">Encrypted DNS presets</div>
+      <div class="presets" id="upPresets">${presetHtml}</div>
+      <div class="field"><label for="up1">Primary</label><input class="input mono" id="up1" value="${esc(S.lists.upstream_primary)}" inputmode="decimal"></div>
+      <div class="field"><label for="up2">Fallback</label><input class="input mono" id="up2" value="${esc(S.lists.upstream_fallback)}" inputmode="decimal"></div>
+      <button class="btn primary block">Save</button></form>`);
+    const syncPresetChips = () => {
+      const cur = $("up1").value.trim();
+      o.querySelectorAll("#upPresets .chip").forEach(c => c.classList.toggle("on", c.dataset.p1 === cur));
+    };
+    $("upPresets").onclick = e => {
+      const btn = e.target.closest("[data-p1]");
+      if (!btn) return;
+      $("up1").value = btn.dataset.p1;
+      $("up2").value = btn.dataset.p2;
+      syncPresetChips();
+    };
+    $("up1").oninput = syncPresetChips;
+    $("upForm").onsubmit = async e => {
+      e.preventDefault();
+      if (await act({ type: "settings", upstream_primary: $("up1").value.trim(), upstream_fallback: $("up2").value.trim() }, "/api/lists")) {
+        closeSheet(o); loadLists();
+      }
+    };
+  },
+  system() {
+    const s = S.stats;
+    const kv = (k, v) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`;
+    const top = list => (list || []).map(t => `<div class="kv"><span class="mono" style="color:var(--text);white-space:normal;overflow-wrap:anywhere">${esc(t.domain)}</span><b>${fmt(t.count)}</b></div>`).join("") || `<div class="empty">No data yet.</div>`;
+    const lockedBlock = `<div class="card banner info" style="margin-top:14px">
+        <div><b>Details are locked</b><div class="sub">Unlock settings to view top domains, backup &amp; restore, or upload firmware updates.</div></div>
+        <button type="button" class="btn primary" id="sysUnlock">${icon("i-lock")}Unlock</button></div>`;
+    const unlockedExtras = `
+      <div class="section-title">Most blocked (recent)</div><div class="card" style="box-shadow:none;padding:4px 16px">${top(s.top_blocked)}</div>
+      <div class="section-title">Most looked up (recent)</div><div class="card" style="box-shadow:none;padding:4px 16px">${top(s.top_queried)}</div>
+      <div class="section-title">Backup &amp; restore</div>
+      <div class="card" style="box-shadow:none">
+        <p class="note" style="margin-top:0">Exports allowlist, blacklist, local DNS names, device names, and non-secret settings (passwords are never included).</p>
+        <div class="form-row" style="margin-top:10px">
+          <button type="button" class="btn" id="bkDown">${icon("i-download")}Download backup</button>
+          <button type="button" class="btn" id="bkPick">${icon("i-upload")}Restore backup</button>
+        </div>
+        <input type="file" id="bkFile" accept=".json,application/json" class="hidden">
+      </div>
+      <div class="section-title">Firmware update (OTA)</div>
+      <div class="card" style="box-shadow:none">
+        <p class="note" style="margin-top:0">Upload a compiled <span class="mono">firmware.bin</span> application image (not <span class="mono">firmware.factory.bin</span>). Your settings and lists are preserved.</p>
+        <div class="field" style="margin-top:10px"><input type="file" id="otaFile" accept=".bin,application/octet-stream" class="input" style="padding:10px"></div>
+        <div class="progress hidden" id="otaProgWrap"><i id="otaProgBar"></i></div>
+        <div class="note hidden" id="otaStatus"></div>
+        <button type="button" class="btn primary block" id="otaGo">${icon("i-upload")}Upload &amp; install</button>
+      </div>`;
+    const o = openSheet("System & stats", `
+      <div class="card" style="box-shadow:none;padding:6px 16px">
+        ${kv("Firmware", "Planck " + s.version)}
+        ${kv("Up for", dur(s.uptime_sec))}
+        ${kv("Lookups", fmt(s.total_queries))}
+        ${kv("Blocked", `${fmt(s.blocked_queries)} (${s.blocked_percent.toFixed(1)}%)`)}
+        ${kv("Answered from cache", `${fmt(s.cache_hits)} (${s.cache_hit_percent.toFixed(1)}%)${s.cache_capacity ? ` · ${fmt(s.cache_entries || 0)}/${fmt(s.cache_capacity)}` : ""}`)}
+        ${kv("Local DNS", fmt(s.local_dns_queries || 0))}
+        ${kv("Sent upstream", fmt(s.forwarded_queries))}
+        ${kv("Encrypted DNS", `${dnsPrivacy(s).short}${s.encrypted_dns?.tls_queries ? ` (${fmt(s.encrypted_dns.tls_queries)} TLS)` : ""}`)}
+        ${kv("Free memory", `${Math.round(s.free_heap / 1024)} KB RAM (min ${Math.round((s.min_free_heap || s.free_heap) / 1024)} KB) · ${(s.free_psram / 1048576).toFixed(1)} of ${(s.total_psram / 1048576).toFixed(0)} MB PSRAM`)}
+        ${s.loop_stack_hwm ? kv("Loop stack free", `${fmt(s.loop_stack_hwm)} B`) : ""}
+        ${s.reset_reason ? kv("Last reset", s.reset_reason + (s.coredump_present ? " (coredump present)" : "")) : ""}
+        ${s.is_battery ? kv("Battery", `${s.battery_percent}% (${s.battery_voltage.toFixed(2)} V)`) : kv("Power", "USB")}
+      </div>
+      ${authToken ? unlockedExtras : lockedBlock}`);
+    if (!authToken) {
+      $("sysUnlock").onclick = async () => { if (await unlock()) { closeSheet(o); await refresh(); SHEETS.system(); } };
+      return;
+    }
+    $("bkDown").onclick = async () => {
+      try {
+        const data = await api("/api/backup", null, true);
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `planck-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast("Backup downloaded.");
+      } catch (e) {
+        if (!(e instanceof Cancelled)) toast(e.message, false);
+      }
+    };
+    $("bkPick").onclick = () => $("bkFile").click();
+    $("bkFile").onchange = async () => {
+      const file = $("bkFile").files?.[0];
+      $("bkFile").value = "";
+      if (!file) return;
+      if (file.size > 98304) { toast("Backup file exceeds 96 KB limit.", false); return; }
+      if (!(await askConfirm(`Restore configuration from "${file.name}"?\n\nThis replaces allowlist, blacklist, local DNS names, device names, and non-secret settings.`, "Restore"))) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (await act(parsed, "/api/restore")) {
+          S.lists = null;
+          await Promise.all([loadLists(), loadCustomDns(), refreshDevices(), refresh()]);
+        }
+      } catch (e) {
+        toast(e.message || "Invalid backup JSON file.", false);
+      }
+    };
+    $("otaGo").onclick = async () => {
+      const file = $("otaFile").files?.[0];
+      if (!file) { toast("Choose a firmware .bin file first.", false); return; }
+      if (file.name.includes("factory")) {
+        if (!(await askConfirm(`"${file.name}" looks like a factory image.\n\nOTA updates need firmware.bin (application image), not firmware.factory.bin. Continue anyway?`, "Continue", true))) return;
+      } else {
+        if (!(await askConfirm(`Install firmware update "${file.name}" (${(file.size / 1048576).toFixed(2)} MB)?\n\nDo not unplug power during the update. Planck will reboot when finished.`, "Install"))) return;
+      }
+      const btn = $("otaGo"), wrap = $("otaProgWrap"), bar = $("otaProgBar"), st = $("otaStatus");
+      btn.disabled = true;
+      wrap.classList.remove("hidden");
+      st.classList.remove("hidden");
+      bar.style.width = "0%";
+      st.textContent = "Uploading firmware… 0%";
+      const fd = new FormData();
+      fd.append("firmware", file, file.name);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/ota");
+      xhr.setRequestHeader("X-Session-Token", authToken);
+      xhr.upload.onprogress = ev => {
+        if (ev.lengthComputable) {
+          const p = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+          bar.style.width = p + "%";
+          st.textContent = p < 100 ? `Uploading firmware… ${p}%` : "Verifying and activating firmware…";
+        }
+      };
+      xhr.onload = () => {
+        let j = {};
+        try { j = JSON.parse(xhr.responseText || "{}"); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) {
+          bar.style.width = "100%";
+          st.textContent = j.message || "Firmware updated! Rebooting…";
+          toast(j.message || "Firmware updated! Rebooting…");
+          setAuth("");
+          setTimeout(() => { closeSheet(o); refresh(); }, 2500);
+        } else {
+          btn.disabled = false;
+          st.textContent = j.error || `Update failed (${xhr.status}).`;
+          toast(st.textContent, false);
+        }
+      };
+      xhr.onerror = () => {
+        btn.disabled = false;
+        st.textContent = "Upload failed (connection lost).";
+        toast(st.textContent, false);
+      };
+      xhr.send(fd);
+    };
+  },
+};
+function choice(val, ic, color, title, text, sel) {
+  return `<button type="button" class="choice${sel ? " sel" : ""}" data-choice="${val}" aria-pressed="${!!sel}"><div class="ic" style="background:${color}">${icon(ic)}</div>
+    <div><b>${esc(title)}</b><span>${esc(text)}</span></div></button>`;
+}
+async function listEditor(type, title, hint) {
+  if (!S.lists && !(await loadLists())) return;
+  const enc = new TextEncoder();
+  const o = openSheet(title, `<p class="note" style="margin-top:0">${esc(hint)}</p>
+    <textarea class="input" id="leText" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="example.com">${esc(S.lists[type])}</textarea>
+    <div class="byte-counter" id="leBytes"></div>
+    <button type="button" class="btn primary block" style="margin-top:12px" id="leSave">Save</button>`);
+  const updateCount = () => {
+    const content = $("leText").value;
+    const rawBytes = enc.encode(content).length;
+    const jsonBytes = enc.encode(JSON.stringify({ type, content })).length;
+    const c = $("leBytes");
+    c.textContent = `${fmt(rawBytes)} / 32,768 bytes (${fmt(jsonBytes)} B payload)`;
+    c.className = "byte-counter" + (jsonBytes > 32768 ? " bad" : jsonBytes >= 28000 ? " warn" : "");
+    $("leSave").disabled = jsonBytes > 32768;
+  };
+  updateCount();
+  $("leText").oninput = updateCount;
+  $("leSave").onclick = async () => {
+    const content = $("leText").value;
+    if (await act({ type, content }, "/api/lists")) { S.lists[type] = content; renderSettings(); closeSheet(o); }
+  };
+}
+async function loadCustomDns() {
+  try {
+    const d = await api("/api/custom_dns", null, "optional");
+    if (d) S.customDns = d;
+  } catch { S.customDns = []; }
+  renderSettings();
+}
+
+// Wi-Fi scan list; calls onPick({ssid, is_open}) when a network is tapped
+async function pickNetwork(box, onPick, { allowSetup = false } = {}) {
+  box.innerHTML = `<div class="empty">Scanning… (takes a few seconds)</div>`;
+  const auth = allowSetup && S.stats?.setup_required ? false : true;
+  let nets;
+  try { nets = await api("/api/wifi/scan", null, auth); }
+  catch (e) {
+    if (e instanceof Cancelled) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return;
+  }
+  const own = S.stats?.travel_ap_ssid;
+  const best = new Map();
+  for (const n of nets) if (n.ssid && n.ssid !== own && (!best.has(n.ssid) || best.get(n.ssid).rssi < n.rssi)) best.set(n.ssid, n);
+  const list = [...best.values()].sort((a, b) => b.rssi - a.rssi);
+  box.innerHTML = list.length ? list.map((n, i) => `<button type="button" class="net" data-i="${i}">${icon("i-wifi", "wifi")}
+      <div class="t">${esc(n.ssid)}</div><span class="s">${n.rssi > -60 ? "Strong" : n.rssi > -72 ? "Good" : "Weak"}</span>
+      ${n.is_open ? "" : icon("i-lock", "wifi")}</button>`).join("") : `<div class="empty">No networks found. Try again or enter it manually.</div>`;
+  box.onclick = e => {
+    const b = e.target.closest(".net");
+    if (!b) return;
+    box.querySelectorAll(".net").forEach(x => x.classList.toggle("sel", x === b));
+    onPick(list[+b.dataset.i]);
+  };
+  return list;
+}
+
+// ======================================================================
+// First-run setup: replaces the public default admin password, then picks mode and Wi-Fi
+// ======================================================================
+const W = { step: 1, admin: "", hotspot: "", mode: "", net: null, keep: false, manual: false };
+function wizard(step) {
+  W.step = step;
+  $("wizard").classList.remove("hidden");
+  const bar = `<div class="brand"><div class="logo">${icon("i-atom")}</div>Planck</div>
+    <div class="steps">${[1, 2, 3].map(i => `<i class="${i <= Math.min(step, 3) ? "on" : ""}"></i>`).join("")}</div>`;
+  const s = S.stats;
+  if (step === 1) {
+    $("wz").innerHTML = bar + `<h1>Secure your Planck</h1>
+      <p class="lead">Two passwords for two different jobs. This replaces the default password every Planck ships with.</p>
+      <form id="w1" style="display:contents">
+        <div class="field"><label for="wAdmin">Admin password</label>
+          <input class="input" type="password" id="wAdmin" maxlength="64" autocomplete="new-password" placeholder="8 to 64 characters" value="${esc(W.admin)}">
+          <div class="hint">Protects these settings. Only you need it.</div></div>
+        <div class="field"><label for="wHot">Hotspot password</label>
+          <input class="input" type="password" id="wHot" maxlength="63" autocomplete="new-password" placeholder="8 to 63 characters" value="${esc(W.hotspot)}">
+          <div class="hint">What your phone or laptop types to join the <b>${esc(s.travel_ap_ssid)}</b> Wi-Fi when you travel.${s.operating_mode === "travel" ? " You'll rejoin it with this password after setup." : ""}</div></div>
+        <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="wShow"> Show passwords</label>
+        <div class="err" id="wErr"></div>
+        <div class="spacer"></div>
+        <button class="btn primary block">Continue</button></form>`;
+    $("wShow").onchange = e => ["wAdmin", "wHot"].forEach(id => $(id).type = e.target.checked ? "text" : "password");
+    $("w1").onsubmit = e => {
+      e.preventDefault();
+      const a = $("wAdmin").value, h = $("wHot").value;
+      const err = a.length < 8 ? "The admin password needs at least 8 characters."
+        : a.length > 64 ? "The admin password can be at most 64 characters."
+        : a === "admin123" ? "Pick a password other than the default."
+        : h.length < 8 || h.length > 63 ? "The hotspot password needs 8 to 63 characters."
+        : a === h ? "Use two different passwords." : "";
+      $("wErr").textContent = err;
+      if (err) return;
+      W.admin = a; W.hotspot = h;
+      wizard(2);
+    };
+  } else if (step === 2) {
+    W.mode = W.mode || s.operating_mode;
+    $("wz").innerHTML = bar + `<h1>Where will you use Planck?</h1>
+      <p class="lead">You can switch any time in Settings.</p>
+      ${choice("home", "i-home", "var(--card-2)", "At home", "Blocks ads for every device on your Wi-Fi. You'll point your router's DNS at Planck.", W.mode === "home")}
+      ${choice("travel", "i-plane", "var(--card-2)", "Travelling", "Your devices join the Planck hotspot, and hotel or café Wi-Fi gets ad-blocked.", W.mode === "travel")}
+      <div class="spacer"></div>
+      <button type="button" class="btn primary block" id="w2">Continue</button>
+      <button type="button" class="btn block back" data-wstep="1">Back</button>`;
+    $("wz").querySelectorAll("[data-choice]").forEach(b => b.onclick = () => {
+      W.mode = b.dataset.choice;
+      $("wz").querySelectorAll("[data-choice]").forEach(x => {
+        const sel = x === b;
+        x.classList.toggle("sel", sel);
+        x.setAttribute("aria-pressed", String(sel));
+      });
+    });
+    $("w2").onclick = () => { W.net = null; W.manual = false; wizard(3); };
+  } else if (step === 3) {
+    const home = W.mode === "home";
+    const current = s.upstream_connected && s.upstream_ssid && (home ? s.operating_mode === "home" : s.operating_mode === "travel");
+    W.keep = !!current;
+    W.manual = false;
+    $("wz").innerHTML = bar + `<h1>${home ? "Join your home Wi-Fi" : "Connect Planck to the internet"}</h1>
+      <p class="lead">${home ? "Pick the Wi-Fi Planck should join. Your router will send lookups to Planck."
+        : "Pick the Wi-Fi Planck uses for internet, like the hotel's. Devices on the Planck hotspot reach the internet through it."}</p>
+      ${current ? `<button type="button" class="net sel" id="wKeep">${icon("i-check", "wifi")}<div class="t">Keep ${esc(s.upstream_ssid)}</div><span class="s">connected</span></button>
+        <div class="section-title">Or pick another</div>` : ""}
+      <div id="wNets"></div>
+      <button type="button" class="link" id="wManual" style="margin:4px 0 12px;text-align:left">Enter a network name instead</button>
+      <form id="w3" style="display:contents">
+        <div class="field hidden" id="wSsidField"><label for="wSsid">Network name</label>
+          <input class="input" id="wSsid" maxlength="32" placeholder="Wi-Fi name (SSID)" autocomplete="off"></div>
+        <div class="field hidden" id="wPassField" style="margin-top:6px"><label for="wPass" id="wPassLabel">Password</label>
+          <div class="pw-wrap"><input class="input" type="password" id="wPass" maxlength="63" placeholder="Password (blank for open Wi-Fi)" autocomplete="new-password"><button type="button" class="pw-eye" id="wPassEye" aria-label="Show password" aria-pressed="false">Show</button></div></div>
+        <div class="err" id="wErr"></div>
+        <div class="spacer"></div>
+        <button class="btn primary block" id="wGo">Finish setup</button>
+        ${home ? "" : `<button type="button" class="btn block back" id="wSkip">Skip for now</button>`}
+        <button type="button" class="btn block back" data-wstep="2">Back</button></form>`;
+    $("wPassEye").onclick = () => {
+      const inp = $("wPass"), btn = $("wPassEye");
+      const showPw = inp.type === "password";
+      inp.type = showPw ? "text" : "password";
+      btn.textContent = showPw ? "Hide" : "Show";
+      btn.setAttribute("aria-pressed", String(showPw));
+      btn.setAttribute("aria-label", showPw ? "Hide password" : "Show password");
+    };
+    if (current) $("wKeep").onclick = () => {
+      W.keep = true; W.net = null; W.manual = false;
+      $("wKeep").classList.add("sel");
+      $("wNets").querySelectorAll(".net").forEach(x => x.classList.remove("sel"));
+      $("wSsidField").classList.add("hidden");
+      $("wPassField").classList.add("hidden");
+      $("wErr").textContent = "";
+    };
+    pickNetwork($("wNets"), n => {
+      W.net = n; W.keep = false; W.manual = false;
+      $("wKeep")?.classList.remove("sel");
+      $("wSsidField").classList.add("hidden");
+      $("wPassField").classList.toggle("hidden", !!n.is_open);
+      $("wPassLabel").textContent = `Password for ${n.ssid}`;
+      $("wPass").value = "";
+      $("wErr").textContent = "";
+      if (!n.is_open) $("wPass").focus();
+    }, { allowSetup: true });
+    $("wManual").onclick = () => {
+      W.manual = true; W.net = null; W.keep = false;
+      $("wKeep")?.classList.remove("sel");
+      $("wNets").querySelectorAll(".net").forEach(x => x.classList.remove("sel"));
+      $("wSsidField").classList.remove("hidden");
+      $("wPassField").classList.remove("hidden");
+      $("wPassLabel").textContent = "Password (blank for open Wi-Fi)";
+      $("wPass").value = "";
+      $("wErr").textContent = "";
+      $("wSsid").focus();
+    };
+    $("w3").onsubmit = e => { e.preventDefault(); finishSetup(false); };
+    $("wSkip") && ($("wSkip").onclick = () => finishSetup(true));
+  }
+  $("wz").querySelectorAll("[data-wstep]").forEach(b => b.onclick = () => wizard(+b.dataset.wstep));
+  $("wizard").scrollTo(0, 0);
+}
+async function finishSetup(skip) {
+  const s = S.stats;
+  const body = { admin_password: W.admin, hotspot_password: W.hotspot, mode: W.mode };
+  if (!skip && W.manual) {
+    const ssid = $("wSsid").value.trim();
+    const wp = $("wPass").value;
+    if (!ssid) { $("wErr").textContent = "Enter a network name."; return; }
+    if (ssid.length > 32) { $("wErr").textContent = "Network name is longer than 32 characters."; return; }
+    if (wp.length > 0 && (wp.length < 8 || wp.length > 63)) { $("wErr").textContent = "Wi-Fi passwords have 8 to 63 characters (or leave blank for open)."; return; }
+    body.ssid = ssid;
+    body.wifi_password = wp;
+  } else if (!skip && W.net) {
+    body.ssid = W.net.ssid;
+    body.wifi_password = W.net.is_open ? "" : $("wPass").value;
+    if (!W.net.is_open && (body.wifi_password.length < 8 || body.wifi_password.length > 63)) { $("wErr").textContent = "Wi-Fi passwords have 8 to 63 characters."; return; }
+  } else if (!skip && !W.keep && W.mode === "home") {
+    $("wErr").textContent = "Pick or enter your home Wi-Fi."; return;
+  }
+  $("wGo").disabled = true;
+  let res;
+  try {
+    const opts = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+    if (!s.setup_required && authToken) opts.headers["X-Session-Token"] = authToken;
+    const r = await fetch("/api/setup", opts);
+    res = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(res.error || `Planck answered ${r.status}`);
+  } catch (e) {
+    $("wErr").textContent = e.message;
+    $("wGo").disabled = false;
+    return;
+  }
+  s.setup_required = false;
+  if (res.token) setAuth(res.token);
+  else if (!res.rebooting && !res.mode_changing) {
+    try { setAuth(await loginSession(W.admin)); } catch { setAuth(""); }
+  }
+  const home = W.mode === "home";
+  const moving = res.mode_changing || res.rebooting;
+  const joinSsid = body.ssid || (W.keep ? s.upstream_ssid : "");
+  const kv = (k, v) => `<div class="kv"><span>${esc(k)}</span><b>${v}</b></div>`;
+  let rows, next;
+  if (home) {
+    rows = kv("Dashboard", `<span class="mono">http://${esc(res.hostname)}.local</span>`) +
+      (!moving && s.upstream_ip ? kv("Planck's address", `<span class="mono">${esc(s.upstream_ip)}</span>`) : "") +
+      kv("Next step", "Set your router's DNS to Planck's address");
+    next = moving ? `Planck is joining ${joinSsid || "your home Wi-Fi"} now. Connect this phone to ${joinSsid || "your home Wi-Fi"}, then open http://${res.hostname}.local. Your router's admin page shows Planck's address.` : "";
+  } else {
+    rows = kv("Hotspot", esc(s.travel_ap_ssid)) + kv("Dashboard", `<span class="mono">http://${esc(res.ap_ip)}</span>`) +
+      kv("Internet via", joinSsid ? esc(joinSsid) : "Not set yet");
+    next = moving ? `Planck is restarting its hotspot. Join "${s.travel_ap_ssid}" with your new hotspot password, then open http://${res.ap_ip}.`
+      : body.ssid ? `Planck is joining ${body.ssid}. Your phone may drop off for a few seconds; if it does, rejoin ${s.travel_ap_ssid}.` : "";
+  }
+  $("wz").innerHTML = `<div class="done-badge">${icon("i-check")}</div>
+    <h1 class="center">You're protected</h1>
+    <p class="lead center">Planck is blocking ${fmt(s.blocklist_count)} ad and tracker domains.</p>
+    <div class="card" style="box-shadow:none;padding:6px 16px">${rows}</div>
+    ${next ? `<p class="note">${esc(next)}</p>` : ""}
+    ${home ? `<p class="note">Your new hotspot password is used whenever Planck runs its travel hotspot.</p>` : ""}
+    <div class="spacer"></div>
+    <button type="button" class="btn primary block" id="wDone">Open dashboard</button>`;
+  $("wDone").onclick = () => { $("wizard").classList.add("hidden"); refresh(); };
+}
+
+// ======================================================================
+// Actions (one delegated handler; values come from data attributes, never inline JS)
+// ======================================================================
+document.addEventListener("click", async e => {
+  const el = e.target.closest("[data-act],[data-view]");
+  if (!el) return;
+  if (el.dataset.view && !el.dataset.act) return show(el.dataset.view);
+  const d = el.dataset;
+  switch (d.act) {
+    case "toggle": {
+      const item = el.closest(".item");
+      const nowOpen = item.classList.toggle("open");
+      openKey = nowOpen ? item.dataset.key : "";
+      el.setAttribute("aria-expanded", String(nowOpen));
+      document.querySelectorAll(".feed .item.open").forEach(x => {
+        if (x !== item) {
+          x.classList.remove("open");
+          x.querySelector('[data-act="toggle"]')?.setAttribute("aria-expanded", "false");
+        }
+      });
+      break;
+    }
+    case "pause": if (await act({ action: "pause", duration: +d.sec })) refresh(); break;
+    case "resume": if (await act({ action: "resume" })) refresh(); break;
+    case "reload": if (await act({ action: "reload" })) refresh(); break;
+    case "portal": if (await act({ action: "portal_login", duration: 300 })) refresh(); break;
+    case "portal_end": if (await act({ action: "portal_login_end" })) refresh(); break;
+    case "allow":
+    case "block": {
+      const add = d.act === "allow" ? "quick_allow" : "quick_block";
+      const what = d.act === "allow" ? `Always allow ${d.domain}?\n\nPlanck will stop blocking it for every device.` : `Always block ${d.domain}?\n\nPlanck will block it and its subdomains for every device.`;
+      if (await askConfirm(what, d.act === "allow" ? "Allow" : "Block", d.act === "block")) {
+        if (await act({ action: add, domain: d.domain })) { openKey = ""; S.lists = null; if (authToken) loadLists(); }
+      }
+      break;
+    }
+    case "share": share(); break;
+    case "companies": companiesSheet(); break;
+    case "rename": renameSheet(d.ip); break;
+    case "unlock": if (await unlock()) renderSettings(); break;
+    case "lock": await lockSettings(); break;
+    case "switch": toggleSwitch(d.key); break;
+    case "sheet": SHEETS[d.sheet]?.(); break;
+    case "export_csv": exportQueries("csv"); break;
+    case "export_json": exportQueries("json"); break;
+    case "join_saved":
+      if (await act({ action: "wifi_connect", ssid: d.ssid })) closeSheet(topSheet());
+      break;
+    case "forget":
+      if (await askConfirm(`Forget ${d.ssid}?`, "Forget", true) && await act({ action: "wifi_forget", ssid: d.ssid })) {
+        closeSheet(topSheet()); await refresh(); SHEETS.travel();
+      }
+      break;
+    case "dns_del":
+      if (await askConfirm(`Delete ${d.domain}?`, "Delete", true) && await act({ action: "delete", domain: d.domain }, "/api/custom_dns")) {
+        closeSheet(topSheet()); SHEETS.localdns();
+      }
+      break;
+  }
+});
+document.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => {
+  feedFilter = b.dataset.filter;
+  queryPage = 0;
+  document.querySelectorAll("[data-filter]").forEach(x => x.classList.toggle("on", x === b));
+  renderFeed();
+  if (authToken) refreshQueries();
+});
+$("clientFilter").onchange = () => {
+  queryClient = $("clientFilter").value;
+  queryPage = 0;
+  renderFeed();
+  if (authToken) refreshQueries();
+};
+let searchTimer;
+$("search").oninput = () => {
+  queryPage = 0;
+  renderFeed();
+  clearTimeout(searchTimer);
+  if (authToken) searchTimer = setTimeout(refreshQueries, 250);
+};
+$("feedPrev").onclick = () => {
+  if (queryPage > 0) { queryPage--; refreshQueries(); }
+};
+$("feedNext").onclick = () => {
+  if ((queryPage + 1) * queryLimit < queryTotal) { queryPage++; refreshQueries(); }
+};
+
+// ======================================================================
+// Navigation & polling
+// ======================================================================
+let view = "home";
+function show(v) {
+  view = v;
+  document.querySelectorAll(".view").forEach(x => x.classList.toggle("active", x.id === "view-" + v));
+  document.querySelectorAll("[data-view]").forEach(b => {
+    const active = b.dataset.view === v;
+    b.classList.toggle("active", active);
+    if (b.classList.contains("nav-item") || b.classList.contains("tab")) {
+      if (active) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
+  });
+  window.scrollTo(0, 0);
+  if (v === "activity") { renderFeed(); if (authToken) refreshQueries(); }
+  if (v === "devices" || v === "home") { if (v === "devices") renderDevices(); if (authToken) refreshDevices(); }
+  if (v === "settings") { renderSettings(); if (authToken && !S.lists) loadLists(); }
+}
+
+async function refresh() {
+  try {
+    const opts = authToken ? { headers: { "X-Session-Token": authToken } } : {};
+    const r = await fetch("/api/stats", opts);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    S.stats = await r.json();
+    S.online = true;
+    if (authToken && S.stats.authenticated === false) {
+      setAuth("");
+    }
+  } catch {
+    S.online = false;
+    if (S.stats) renderHome();
+    return;
+  }
+  renderHome();
+  if (view === "settings") renderSettings();
+  if (S.stats.setup_required && $("wizard").classList.contains("hidden") && !params.has("view")) wizard(1);
+}
+async function refreshDevices() {
+  try {
+    const d = await api("/api/devices", null, "optional");
+    if (!d) return;
+    S.devices = d;
+    syncClientFilterOptions();
+  } catch { return; }
+  renderHome();
+  if (view === "devices") renderDevices();
+}
+async function refreshQueries() {
+  if (!authToken) return;
+  try {
+    const r = await fetch(queryApiUrl(), { headers: { "X-Session-Token": authToken } });
+    if (r.status === 401) { setAuth(""); return; }
+    if (!r.ok) return;
+    const totalHdr = r.headers.get("X-Total-Count");
+    const q = await r.json();
+    S.queries = Array.isArray(q) ? q : [];
+    queryTotal = totalHdr !== null ? Number(totalHdr) : S.queries.length;
+    syncClientFilterOptions();
+  } catch { return; }
+  if (view === "activity") renderFeed();
+}
+
+const params = new URLSearchParams(location.search);
+if (params.has("static")) document.documentElement.classList.add("static"); // for screenshots
+if (params.get("theme") === "light") document.documentElement.classList.add("light");
+if (params.get("theme") === "dark") document.documentElement.classList.add("dark");
+
+(async () => {
+  await refresh();
+  if (authToken) await Promise.all([refreshDevices(), refreshQueries(), loadCustomDns(), loadLists()]);
+  const v = params.get("view");
+  if (v === "wizard") wizard(+params.get("step") || 1);
+  else if (v) show(v);
+  if (params.get("sheet")) SHEETS[params.get("sheet")]?.();
+  let tick = 0;
+  setInterval(() => {
+    if (document.hidden) return;
+    tick++;
+    refresh();
+    if (view === "activity" && authToken && queryPage === 0) refreshQueries();
+    if ((view === "home" || view === "devices") && tick % 4 === 0 && authToken) refreshDevices();
+  }, 3000);
+})();
+</script>
+</body>
+</html>

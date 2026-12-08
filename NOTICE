@@ -1,0 +1,27 @@
+Planck is released under the MIT License (see LICENSE).
+
+Third-party components
+
+- Arduino core for ESP32 (https://github.com/espressif/arduino-esp32), LGPL-2.1,
+  and ESP-IDF (https://github.com/espressif/esp-idf), Apache-2.0, are compiled into
+  the firmware image (docs/firmware.factory.bin). Their source is available at the
+  links above, and Planck's complete source is in this repository, so the image can
+  be rebuilt and relinked (see README.md, "Build & Flash").
+- ArduinoJson (https://github.com/bblanchon/ArduinoJson), MIT, is fetched at build
+  time and compiled into the firmware.
+- ESP Web Tools (https://github.com/esphome/esp-web-tools), Apache-2.0, is loaded by
+  the web flasher page (docs/index.html) from unpkg.com; it is not included here.
+- Unity (https://github.com/ThrowTheSwitch/Unity), MIT, is used only by the unit tests.
+
+Blocklist data
+
+The default blocklists are downloaded by the device at runtime and are not included in
+this repository:
+- StevenBlack unified hosts (https://github.com/StevenBlack/hosts), MIT.
+- HaGeZi DNS Blocklists, Multi PRO (https://github.com/hagezi/dns-blocklists), GPL-3.0.
+They are fetched through jsDelivr (https://www.jsdelivr.com), with GitHub as a fallback.
+
+Trademarks
+
+Planck is not affiliated with Seeed Studio, Espressif or Pi-hole. "Pi-hole style" only
+describes the blocking approach.

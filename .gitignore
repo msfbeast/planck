@@ -1,0 +1,9 @@
+.pio/
+.vscode/
+.DS_Store
+include/config.h
+include/dashboard_html.h
+*.bin
+*.elf
+!docs/firmware.factory.bin
+design/

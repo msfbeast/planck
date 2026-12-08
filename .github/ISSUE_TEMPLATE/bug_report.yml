@@ -1,0 +1,66 @@
+name: Bug report
+description: Something on the board or dashboard doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems go to **Security → Report a vulnerability**, not here.
+        Please remove any passwords, network names or IP addresses you don't want public.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+      description: From the release you flashed, or the commit if you built it yourself.
+      placeholder: "1.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Web Installer
+        - Built from source (PlatformIO)
+    validations:
+      required: true
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - XIAO ESP32S3 Sense
+        - XIAO ESP32S3 (no Sense board)
+        - Other ESP32-S3 board (say which below)
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Home DNS
+        - Travel hotspot
+        - Both / switching between them
+    validations:
+      required: true
+  - type: dropdown
+    id: sd
+    attributes:
+      label: microSD card inserted?
+      options:
+        - "No"
+        - "Yes"
+  - type: textarea
+    id: serial-log
+    attributes:
+      label: Serial log
+      description: The output at 115200 baud from boot until the problem, if you can capture it. The `stats` command output helps too.
+      render: text

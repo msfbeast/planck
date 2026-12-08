@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planck: ad blocking for every device, even on hotel Wi-Fi</title>
+<meta name="description" content="Free, open-source firmware that turns a thumb-sized ESP32-S3 board into a DNS ad blocker for your whole network, and a pocket hotspot that ad-blocks hotel and café Wi-Fi. Flash it from your browser.">
+<meta property="og:title" content="Planck: ad blocking for every device, even on hotel Wi-Fi">
+<meta property="og:description" content="A thumb-sized DNS ad blocker for your whole network, and a pocket hotspot that ad-blocks hotel Wi-Fi. Free and open source.">
+<meta property="og:image" content="https://msfbeast.github.io/planck/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b0b0c">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://unpkg.com; object-src 'none'; base-uri 'self';">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233ddc84'/%3E%3Cg fill='none' stroke='%2306180d' stroke-width='1.7' transform='translate(4 4)'%3E%3Cellipse cx='12' cy='12' rx='10' ry='4'/%3E%3Cellipse cx='12' cy='12' rx='10' ry='4' transform='rotate(60 12 12)'/%3E%3Cellipse cx='12' cy='12' rx='10' ry='4' transform='rotate(120 12 12)'/%3E%3Ccircle cx='12' cy='12' r='1.8' fill='%2306180d'/%3E%3C/g%3E%3C/svg%3E">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module" crossorigin="anonymous"></script>
+<link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  /* Geist and Geist Mono (SIL Open Font License, fonts/OFL.txt), served from this site */
+  @font-face { font-family: "Geist"; src: url("fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  :root {
+    --bg: #0b0b0c; --panel: #151517; --panel2: #1c1c1f; --line: rgba(255,255,255,.075); --line2: rgba(255,255,255,.13);
+    --text: #f2f2f3; --dim: rgba(242,242,243,.64); --faint: rgba(242,242,243,.42);
+    --brand: #3ddc84; --ink: #06180d; --link: #3ddc84; --good: #3ddc84; --bad: #ff5a4f;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 17px/1.6 "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+         -webkit-font-smoothing: antialiased; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; display: block; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+  section { padding: 104px 0; border-top: 1px solid var(--line); }
+  h1, h2, h3 { margin: 0; letter-spacing: -0.035em; line-height: 1.06; font-weight: 600; }
+  h2 { font-size: 42px; }
+  h3 { font-size: 18px; letter-spacing: -0.01em; line-height: 1.3; }
+  p { margin: 0; }
+  .lead { color: var(--dim); font-size: 19px; max-width: 600px; margin-top: 18px; }
+  .eyebrow { color: var(--brand); font: 500 12.5px/1 "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 18px; }
+  .center { text-align: center; }
+  .center .lead { margin-left: auto; margin-right: auto; }
+  code { font: 13.5px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; background: rgba(255,255,255,.07); padding: 2px 6px; border-radius: 6px; color: #ededee; }
+  svg.i { width: 20px; height: 20px; flex-shrink: 0; }
+
+  /* Nav */
+  nav { position: sticky; top: 0; z-index: 10; background: rgba(11,11,12,.8); backdrop-filter: saturate(160%) blur(14px);
+        -webkit-backdrop-filter: saturate(160%) blur(14px); border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 650; font-size: 17px; }
+  .brand:hover { text-decoration: none; }
+  .logo { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+          background: var(--brand); color: var(--ink); }
+  .logo svg { width: 19px; height: 19px; }
+  nav .links { margin-left: auto; display: flex; align-items: center; gap: 26px; font-size: 15px; }
+  nav .links a { color: var(--dim); }
+  nav .links a:hover { color: var(--text); text-decoration: none; }
+  nav .links a.gh { color: var(--text); border: 1px solid var(--line2); padding: 6px 14px; border-radius: 999px; }
+
+  /* Buttons */
+  .buttons { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 34px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 48px; padding: 0 24px; border-radius: 999px;
+         font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1; border: 0; cursor: pointer; transition: filter .15s, transform .15s; }
+  .btn.primary { background: var(--brand); color: var(--ink); }
+  .btn.ghost { border: 1px solid var(--line2); color: var(--text); background: rgba(255,255,255,.02); }
+  .btn:hover { text-decoration: none; filter: brightness(1.08); transform: translateY(-1px); }
+  .btn svg { width: 18px; height: 18px; }
+
+  /* Hero */
+  .hero { border-top: 0; padding: 88px 0 96px; overflow: hidden;
+          background: radial-gradient(760px 460px at 76% 34%, rgba(255,255,255,.055), transparent 70%); }
+  .hero .wrap { display: grid; grid-template-columns: 1.05fr .95fr; gap: 40px; align-items: center; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; font: 500 12.5px/1.4 "Geist Mono", ui-monospace, Menlo, monospace; color: var(--dim); border: 1px solid var(--line2);
+           border-radius: 999px; padding: 6px 14px 6px 10px; margin-bottom: 26px; background: rgba(255,255,255,.02); }
+  .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 4px rgba(52,211,153,.15); }
+  .hero h1 { font-size: 62px; }
+  .hero h1 .grad { color: var(--faint); }
+  .fine { color: var(--faint); font-size: 14px; margin-top: 18px; }
+
+  /* Dot-matrix counter, drawn like the LED panel on a gadget */
+  .led { margin-top: 38px; max-width: 520px; background: #070707; border: 1px solid var(--line2); border-radius: 16px; padding: 14px 16px 16px;
+         box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 20px 50px rgba(0,0,0,.45); }
+  .led-top { display: flex; align-items: center; gap: 8px; font: 500 11.5px/1 "Geist Mono", ui-monospace, Menlo, monospace;
+             letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 12px; }
+  .led-top .on { width: 6px; height: 6px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 8px rgba(61,220,132,.8); }
+  .led-top .ex { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  .led canvas { display: block; width: 100%; }
+
+  /* Phone frames */
+  .phone { width: 290px; aspect-ratio: 390 / 844; border-radius: 44px; padding: 9px; background: #1f1f22;
+           box-shadow: 0 0 0 1px rgba(255,255,255,.09), 0 40px 90px rgba(0,0,0,.6); position: relative; }
+  .phone img { width: 100%; height: 100%; object-fit: cover; object-position: top; border-radius: 36px; }
+  .phones { position: relative; height: 640px; }
+  .phones .phone { position: absolute; top: 0; }
+  .phones .p1 { left: 50%; transform: translateX(-50%); z-index: 2; top: 0; }
+  .phones .p2, .phones .p3 { width: 220px; top: 74px; opacity: .5; filter: saturate(.8); }
+  .phones .p2 { left: calc(50% - 240px); transform: rotate(-7deg); }
+  .phones .p3 { left: calc(50% + 20px); transform: rotate(7deg); }
+
+  /* Stats strip */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+  .stat { padding: 34px 28px; border-left: 1px solid var(--line); }
+  .stat:first-child { border-left: 0; }
+  .stat b { display: block; font-size: 28px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; }
+  .stat span { color: var(--dim); font-size: 15px; }
+
+  /* Feature grid */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 52px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 28px; }
+  .card p { color: var(--dim); margin-top: 8px; font-size: 15.5px; line-height: 1.6; }
+  .ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 20px;
+        background: var(--panel2); border: 1px solid var(--line); color: var(--text); }
+  .ic svg { width: 21px; height: 21px; }
+
+  /* Feature rows with a phone */
+  .row { display: grid; grid-template-columns: 1.1fr .9fr; gap: 72px; align-items: center; }
+  .row + .row { margin-top: 120px; }
+  .row.flip > :first-child { order: 2; }
+  .row .phone { margin: 0 auto; }
+  .ticks { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 14px; }
+  .ticks li { display: flex; gap: 12px; color: var(--dim); }
+  .ticks li svg { width: 18px; height: 18px; color: var(--good); margin-top: 4px; flex-shrink: 0; }
+  .ticks strong { color: var(--text); font-weight: 600; }
+
+  /* Flow diagram */
+  .flow { display: flex; align-items: center; gap: 0; margin-top: 30px; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
+  .flow .n { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 13.5px; color: var(--dim); text-align: center; min-width: 0; }
+  .flow .n .ic { margin: 0; width: 44px; height: 44px; background: rgba(255,255,255,.05); color: var(--text); }
+  .flow .n.me .ic { background: var(--brand); color: var(--ink); border-color: transparent; }
+  .flow .n.me { color: var(--text); font-weight: 600; }
+  .flow .line { flex: 0 0 34px; height: 2px; background: linear-gradient(90deg, rgba(255,255,255,.08), rgba(255,255,255,.22)); margin-bottom: 26px; position: relative; }
+  .flow .line::after { content: ""; position: absolute; right: -1px; top: -3px; border: 4px solid transparent; border-left-color: rgba(255,255,255,.3); border-right: 0; }
+
+  /* Steps */
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 12px; }
+  .steps li { counter-increment: s; display: flex; gap: 16px; align-items: flex-start; color: var(--dim);
+              background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; }
+  .steps li::before { content: counter(s); flex: 0 0 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+                      background: var(--panel2); border: 1px solid var(--line2); color: var(--text); font-weight: 700; font-size: 14px; }
+  .steps strong { color: var(--text); font-weight: 600; }
+
+  /* Privacy */
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 48px; }
+
+  /* Install */
+  .install { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 48px; }
+  .need { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 14px; }
+  .need li { display: flex; gap: 12px; color: var(--dim); font-size: 15.5px; }
+  .need li svg { width: 20px; height: 20px; color: var(--dim); margin-top: 2px; }
+  .need strong { color: var(--text); font-weight: 600; }
+  .flashcard { border-color: rgba(61,220,132,.35); }
+  .flashcard .btn { margin-top: 24px; }
+  .flashcard .note { color: var(--faint); font-size: 14px; margin-top: 16px; }
+  .after { margin-top: 56px; }
+
+  /* Hardware photo */
+  .photo { margin: 0; }
+  .photo img { width: 100%; border-radius: 22px; box-shadow: 0 0 0 1px var(--line), 0 30px 80px rgba(0,0,0,.5); }
+  .credit { color: var(--faint); font-size: 12.5px; margin-top: 12px; }
+  .credit a { color: var(--faint); text-decoration: underline; text-underline-offset: 2px; }
+
+  /* Planck vs Pi-hole */
+  .compare { margin-top: 48px; border: 1px solid var(--line); border-radius: 20px; overflow: hidden; background: var(--panel); }
+  .compare table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
+  .compare th, .compare td { text-align: left; vertical-align: top; padding: 16px 22px; border-top: 1px solid var(--line); }
+  .compare thead th { border-top: 0; font: 500 12.5px/1 "Geist Mono", ui-monospace, Menlo, monospace; letter-spacing: .08em;
+                      text-transform: uppercase; color: var(--faint); padding-top: 20px; padding-bottom: 16px; }
+  .compare thead th.us { color: var(--brand); }
+  .compare tbody th { font-weight: 500; color: var(--dim); width: 22%; }
+  .compare td { color: var(--text); width: 39%; }
+  .compare td.us { background: rgba(61,220,132,.035); }
+  .compare td .no { color: var(--faint); }
+  .verdict { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .verdict ul { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+  .verdict li { display: flex; gap: 10px; color: var(--dim); font-size: 15.5px; }
+  .verdict li svg { width: 17px; height: 17px; margin-top: 4px; flex-shrink: 0; color: var(--faint); }
+  .verdict .card.us li svg { color: var(--good); }
+  .verdict .card.us { border-color: rgba(61,220,132,.3); }
+
+  /* Product shot in the install card */
+  .product { background: #fff; border-radius: 14px; margin: -6px -6px 22px; overflow: hidden; }
+  .product img { width: 100%; height: 190px; object-fit: contain; }
+
+  /* FAQ */
+  .faq { max-width: 780px; margin: 48px auto 0; }
+  .faq details { border-bottom: 1px solid var(--line); padding: 20px 4px; }
+  .faq details:first-child { border-top: 1px solid var(--line); }
+  .faq summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 20px; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; color: var(--faint); font-weight: 400; font-size: 22px; line-height: 1; }
+  .faq details[open] summary::after { content: "–"; }
+  .faq details p { color: var(--dim); margin-top: 12px; font-size: 16px; }
+
+  footer { border-top: 1px solid var(--line); padding: 40px 0 56px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+  footer .brand { font-size: 15px; color: var(--dim); }
+
+  @media (max-width: 960px) {
+    .hero .wrap { grid-template-columns: 1fr; text-align: center; }
+    .led { margin-left: auto; margin-right: auto; text-align: left; }
+    .hero .buttons { justify-content: center; }
+    .hero h1 { font-size: 46px; }
+    .phones { height: 560px; margin-top: 20px; }
+    .phones .phone.p1 { width: 250px; }
+    .phones .p2, .phones .p3 { display: none; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat:nth-child(3) { border-left: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .grid, .two, .install, .verdict { grid-template-columns: 1fr; }
+
+    .row { grid-template-columns: 1fr; gap: 48px; }
+    .row.flip > :first-child { order: 0; }
+    h2 { font-size: 34px; }
+    section { padding: 80px 0; }
+    nav .links a.hide-sm { display: none; }
+  }
+  @media (max-width: 600px) {
+    .compare thead { display: none; }
+    .compare tr { display: block; border-top: 1px solid var(--line); padding: 14px 18px; }
+    .compare tbody tr:first-child { border-top: 0; }
+    .compare th, .compare td { display: block; width: auto; border: 0; padding: 0; background: none !important; }
+    .compare tbody th { margin-bottom: 8px; color: var(--text); font-weight: 600; }
+    .compare td { display: grid; grid-template-columns: 64px 1fr; gap: 10px; font-size: 15px; margin-top: 4px; }
+    .compare td::before { content: attr(data-label); font: 500 11px/1.9 "Geist Mono", ui-monospace, Menlo, monospace;
+                          letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+    .compare td.us::before { color: var(--brand); }
+    .stat { padding: 22px 16px; }
+    .stat b { font-size: 21px; }
+    .stat span { font-size: 13.5px; display: block; margin-top: 4px; line-height: 1.4; }
+  }
+  @media (max-width: 420px) {
+    .wrap { padding: 0 20px; }
+    .hero h1 { font-size: 38px; }
+    .flow .line { flex-basis: 14px; }
+    .flow .n { font-size: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="atom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="1.8" fill="currentColor"/><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="15" height="11" rx="2"/><path d="M6 19h7"/><rect x="18" y="8" width="4" height="12" rx="1"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-router" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 17h.01M10 17h.01M8 13l-2-6M16 13l2-6"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5.5 12a10 10 0 0 1 13 0"/><path d="M9 15.5a5 5 0 0 1 6 0"/><path d="M12 19h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-usb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v14"/><path d="M8 6l4-4 4 4"/><rect x="8" y="16" width="8" height="6" rx="1.5"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.56-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></symbol>
+</svg>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="logo"><svg><use href="#atom"/></svg></span>Planck</a>
+    <div class="links">
+      <a class="hide-sm" href="#features">Features</a>
+      <a class="hide-sm" href="#modes">Home &amp; Travel</a>
+      <a class="hide-sm" href="#vs-pihole">vs Pi-hole</a>
+      <a href="#install">Install</a>
+      <a class="gh" href="https://github.com/msfbeast/planck">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <div class="badge"><span class="dot"></span>Free and open source · version 1.5</div>
+      <h1>Ad blocking for every device. <span class="grad">Even on hotel Wi&#8209;Fi.</span></h1>
+      <p class="lead">Pi-hole-style blocking for your home network, and an ad-blocking hotspot for your travels, on one thumb-sized board. No server to run: flash it from your browser and set it up from your phone.</p>
+      <div class="buttons">
+        <a class="btn primary" href="#install"><svg><use href="#i-usb"/></svg>Flash it from your browser</a>
+        <a class="btn ghost" href="https://github.com/msfbeast/planck"><svg><use href="#i-github"/></svg>View on GitHub</a>
+      </div>
+      <div class="led" role="img" aria-label="A dot-matrix counter of ads and trackers blocked, ticking up">
+        <div class="led-top"><span class="on"></span>Ads &amp; trackers blocked<span class="ex">example</span></div>
+        <canvas id="led" height="0"></canvas>
+      </div>
+      <p class="fine">For the Seeed Studio XIAO ESP32S3, about $7.50 · MIT licensed · no app, no account, no cloud</p>
+    </div>
+    <div class="phones" aria-hidden="true">
+      <div class="phone p2"><img src="screen-activity.png" alt=""></div>
+      <div class="phone p3"><img src="screen-devices.png" alt=""></div>
+      <div class="phone p1"><img src="screen-overview.png" alt=""></div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat"><b>One board</b><span>home blocker and travel hotspot in one</span></div>
+    <div class="stat"><b>No server</b><span>no OS, SD card or terminal to look after</span></div>
+    <div class="stat"><b>~5 minutes</b><span>from browser to blocking, set up on your phone</span></div>
+    <div class="stat"><b>Under $10</b><span>for the board: about ₹750–1,160 in India</span></div>
+  </div>
+</div>
+
+<section id="hardware">
+  <div class="wrap">
+    <div class="row">
+      <figure class="photo">
+        <img src="board-in-hand.jpg" alt="The XIAO ESP32S3 board held between a finger and thumb, smaller than the fingertip" loading="lazy">
+        <figcaption class="credit">Photo: <a href="https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/">Seeed Studio</a>, cropped and toned · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></figcaption>
+      </figure>
+      <div>
+        <div class="eyebrow">The hardware</div>
+        <h2>Smaller than your thumb.</h2>
+        <p class="lead">Planck runs on the Seeed Studio XIAO ESP32S3, a board that costs about $7.50: a dual-core 240 MHz chip with 8 MB of memory, enough to hold all ~300,000 blocked domains and answer from them directly.</p>
+        <ul class="ticks">
+          <li><svg><use href="#i-check"/></svg><span><strong>Powered by any USB-C charger</strong>, or the USB port on your router.</span></li>
+          <li><svg><use href="#i-check"/></svg><span><strong>No operating system</strong> to install, patch or keep alive. It boots straight into Planck.</span></li>
+          <li><svg><use href="#i-check"/></svg><span><strong>Add a small LiPo battery</strong> and it travels in your pocket.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="eyebrow">What it does</div>
+    <h2>Stops ads before they load.</h2>
+    <p class="lead">Before a device connects anywhere, it looks the name up. Planck answers those lookups, and for ads and trackers the answer is nowhere.</p>
+    <div class="grid">
+      <div class="card"><div class="ic"><svg><use href="#i-home"/></svg></div><h3>Your whole network</h3><p>Point your router's DNS at Planck and everything at home is covered, including devices you can't install anything on.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-plane"/></svg></div><h3>A hotspot in your pocket</h3><p>Planck joins hotel or café Wi-Fi and makes its own network. Whatever joins it is ad-blocked.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-shield"/></svg></div><h3>Lists that keep up</h3><p>StevenBlack and HaGeZi Multi PRO, refreshed daily in the background while blocking carries on.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-globe"/></svg></div><h3>Who's tracking you</h3><p>Blocked lookups grouped by company, so you see that Google or Samsung was trying, not just a count.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-pulse"/></svg></div><h3>Live activity</h3><p>Every lookup as it happens. Tap one to always allow it, or always block it.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-devices"/></svg></div><h3>Per device</h3><p>Lookups and block rate for each phone, laptop and TV, under names you choose.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-lock"/></svg></div><h3>Encrypted DNS</h3><p>Whenever the network allows it, lookups leave Planck encrypted, so your ISP can't read or tamper with them.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-wifi"/></svg></div><h3>Hotel sign-in pages</h3><p>Planck notices when Wi-Fi wants you to sign in, and pauses blocking for 5 minutes so the login page loads.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-list"/></svg></div><h3>Local names</h3><p>Give devices on your network names like <code>nas.home</code>. Planck answers those itself and never sends them out.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="modes">
+  <div class="wrap">
+    <div class="row">
+      <div>
+        <div class="eyebrow">At home</div>
+        <h2>One setting on your router.</h2>
+        <p class="lead">Planck joins your Wi-Fi. Set it as the DNS server in your router, and every device on the network asks Planck first.</p>
+        <div class="flow" aria-label="Devices ask the router, the router asks Planck, Planck lets normal sites through">
+          <div class="n"><span class="ic"><svg><use href="#i-devices"/></svg></span>Your devices</div><span class="line"></span>
+          <div class="n"><span class="ic"><svg><use href="#i-router"/></svg></span>Router</div><span class="line"></span>
+          <div class="n me"><span class="ic"><svg><use href="#atom"/></svg></span>Planck</div><span class="line"></span>
+          <div class="n"><span class="ic"><svg><use href="#i-globe"/></svg></span>The web, minus ads</div>
+        </div>
+        <ul class="ticks">
+          <li><svg><use href="#i-check"/></svg><span><strong>See each device</strong> and how much of its traffic was tracking.</span></li>
+          <li><svg><use href="#i-check"/></svg><span><strong>Keeps blocking after a restart</strong>, from a copy of the list it saves.</span></li>
+          <li><svg><use href="#i-check"/></svg><span><strong>Local names</strong> like <code>nas.home</code>, answered by Planck itself.</span></li>
+        </ul>
+      </div>
+      <div class="phone"><img src="screen-devices.png" alt="Planck's Devices screen: block rate per device, such as 79% for a living room TV"></div>
+    </div>
+
+    <div class="row flip">
+      <div>
+        <div class="eyebrow">On the road</div>
+        <h2>Ad-block hotel Wi-Fi.</h2>
+        <p class="lead">Planck joins the hotel, café or train Wi-Fi and runs its own network. Join it once, and everything you bring is filtered: no VPN, no profiles, no app.</p>
+        <div class="flow" aria-label="Your devices join Planck, Planck joins the hotel Wi-Fi">
+          <div class="n"><span class="ic"><svg><use href="#i-phone"/></svg></span>Your devices</div><span class="line"></span>
+          <div class="n me"><span class="ic"><svg><use href="#atom"/></svg></span>Planck hotspot</div><span class="line"></span>
+          <div class="n"><span class="ic"><svg><use href="#i-wifi"/></svg></span>Hotel Wi-Fi</div>
+        </div>
+        <ul class="ticks">
+          <li><svg><use href="#i-check"/></svg><span><strong>Remembers 5 networks</strong> and joins the strongest one in range.</span></li>
+          <li><svg><use href="#i-check"/></svg><span><strong>Handles sign-in pages</strong>: it pauses blocking for 5 minutes so you can log in.</span></li>
+          <li><svg><use href="#i-check"/></svg><span><strong>Runs on a battery</strong>, with a gauge and a low-power mode for long trips.</span></li>
+        </ul>
+      </div>
+      <div class="phone"><img src="screen-travel.png" alt="Planck's Travel networks sheet: hotspot Planck, internet via Hotel-Guest, saved networks"></div>
+    </div>
+
+    <div class="row">
+      <div>
+        <div class="eyebrow">Setup</div>
+        <h2>Set up from your phone.</h2>
+        <p class="lead">Join Planck's Wi-Fi and a short setup opens by itself. Three steps, about a minute.</p>
+        <ol class="steps">
+          <li><span><strong>Your own passwords</strong>, replacing the defaults every board ships with.</span></li>
+          <li><span><strong>Home or Travel</strong>; switch any time from the dashboard.</span></li>
+          <li><span><strong>The Wi-Fi to use</strong>, picked from the networks Planck can see.</span></li>
+        </ol>
+      </div>
+      <div class="phone"><img src="screen-setup-mode.png" alt="Planck's setup asking how you'll use it: At home or Travelling"></div>
+    </div>
+  </div>
+</section>
+
+<section id="privacy">
+  <div class="wrap">
+    <div class="eyebrow">Privacy</div>
+    <h2>Your lookups stay on the board.</h2>
+    <p class="lead">Planck keeps the last 2,000 lookups in memory for the dashboard. They're gone when it restarts. There's no account, no analytics and no Planck server.</p>
+    <div class="two">
+      <div class="card"><div class="ic"><svg><use href="#i-globe"/></svg></div><h3>What leaves the board</h3><p>Allowed lookups go to the DNS servers you choose: Cloudflare <code>1.1.1.1</code>, with Quad9 <code>9.9.9.9</code> as backup, by default. They're encrypted (DNS-over-TLS) whenever the network allows it, so your ISP can't read or change them. Where encryption isn't possible, such as a hotel network that blocks it or while a sign-in page is open, Planck sends plain DNS rather than make you wait. Once a day Planck fetches the blocklists from jsDelivr or GitHub.</p></div>
+      <div class="card"><div class="ic"><svg><use href="#i-lock"/></svg></div><h3>Locked down</h3><p>Settings and device names need the admin password, and wrong guesses are slowed down. The dashboard escapes everything it shows, so a crafted Wi-Fi or domain name can't run code in it. Every line is on GitHub.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="vs-pihole">
+  <div class="wrap">
+    <div class="eyebrow">Planck or Pi-hole</div>
+    <h2>Pi-hole does more. Planck asks less.</h2>
+    <p class="lead">Pi-hole is the open-source network ad blocker most people know, and a great one. It runs on a Linux computer that you set up and look after. Planck is a smaller, single-purpose gadget. Here's where they differ.</p>
+    <div class="compare">
+      <table>
+        <thead><tr><th></th><th class="us">Planck</th><th>Pi-hole</th></tr></thead>
+        <tbody>
+          <tr><th>Runs on</th><td class="us" data-label="Planck">A thumb-sized ESP32-S3 board</td><td data-label="Pi-hole">A Linux computer, often a Raspberry Pi</td></tr>
+          <tr><th>Hardware</th><td class="us" data-label="Planck">About $7.50 for the board; ₹750–1,160 in India</td><td data-label="Pi-hole">A Raspberry Pi Zero 2 W was $15 at launch (₹1,650–2,200 in India today), plus a microSD card and power supply</td></tr>
+          <tr><th>Setup</th><td class="us" data-label="Planck">Flash from your browser, then three steps on your phone</td><td data-label="Pi-hole">Install an operating system, then run Pi-hole's installer from a terminal</td></tr>
+          <tr><th>Upkeep</th><td class="us" data-label="Planck">None beyond firmware updates; lists refresh daily by themselves</td><td data-label="Pi-hole">Operating system and Pi-hole updates</td></tr>
+          <tr><th>Travel hotspot</th><td class="us" data-label="Planck">Built in: ad-blocks hotel and café Wi-Fi</td><td data-label="Pi-hole"><span class="no">Not built in</span></td></tr>
+          <tr><th>Blocklists</th><td class="us" data-label="Planck">~300,000 domains by default, room for about 540,000</td><td data-label="Pi-hole">As many as its memory and disk allow</td></tr>
+          <tr><th>Query history</th><td class="us" data-label="Planck">The last 2,000 lookups, in memory</td><td data-label="Pi-hole">A long-term database</td></tr>
+          <tr><th>Groups and regex rules</th><td class="us" data-label="Planck"><span class="no">No; allow and block lists</span></td><td data-label="Pi-hole">Yes</td></tr>
+          <tr><th>DHCP server</th><td class="us" data-label="Planck"><span class="no">No</span></td><td data-label="Pi-hole">Optional, built in</td></tr>
+          <tr><th>IPv6</th><td class="us" data-label="Planck"><span class="no">Not yet; IPv4 only</span></td><td data-label="Pi-hole">Yes</td></tr>
+          <tr><th>Encrypted upstream DNS</th><td class="us" data-label="Planck">Built in (DNS-over-TLS), on by default</td><td data-label="Pi-hole">With cloudflared or dnscrypt-proxy set up alongside</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="verdict">
+      <div class="card us">
+        <h3>Choose Planck if you</h3>
+        <ul>
+          <li><svg><use href="#i-check"/></svg><span>want something you set up once and then forget</span></li>
+          <li><svg><use href="#i-check"/></svg><span>travel, and want hotel Wi-Fi ad-blocked too</span></li>
+          <li><svg><use href="#i-check"/></svg><span>don't run, or want to run, a home server</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Choose Pi-hole if you</h3>
+        <ul>
+          <li><svg><use href="#i-check"/></svg><span>want long-term history, per-group rules or IPv6</span></li>
+          <li><svg><use href="#i-check"/></svg><span>already run a Raspberry Pi or home server</span></li>
+          <li><svg><use href="#i-check"/></svg><span>want DHCP from the same box</span></li>
+        </ul>
+      </div>
+    </div>
+    <p class="credit" style="margin-top:18px">Pi-hole details from the <a href="https://docs.pi-hole.net/">Pi-hole documentation</a>. Planck isn't affiliated with the Pi-hole project.</p>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="eyebrow">Install</div>
+    <h2>Flash it in two minutes.</h2>
+    <p class="lead">Straight from this page. No toolchain, nothing to install.</p>
+    <div class="install">
+      <div class="card">
+        <div class="product"><img src="board-plain.jpg" alt="The Seeed Studio XIAO ESP32S3 board" loading="lazy"></div>
+        <h3>What you need</h3>
+        <ul class="need">
+          <li><svg><use href="#i-chip"/></svg><span><strong><a href="https://www.seeedstudio.com/XIAO-ESP32S3-p-5627.html">Seeed Studio XIAO ESP32S3</a></strong> (about $7.50), with its Wi-Fi antenna attached. The Sense version works too.</span></li>
+          <li><svg><use href="#i-usb"/></svg><span><strong>A USB-C data cable.</strong> Charge-only cables won't show up.</span></li>
+          <li><svg><use href="#i-globe"/></svg><span><strong>Chrome or Edge</strong> on a computer.</span></li>
+          <li><svg><use href="#i-battery"/></svg><span><strong>Optional:</strong> a 3.7 V LiPo battery for travel. A microSD card only fits the Sense version, and isn't needed.</span></li>
+        </ul>
+      </div>
+      <div class="card flashcard">
+        <h3>Flash from this page</h3>
+        <p style="color:var(--dim);margin-top:8px;font-size:15.5px">Plug the board in, press the button, and pick its port.</p>
+        <esp-web-install-button manifest="manifest.json">
+          <button slot="activate" class="btn primary"><svg><use href="#i-usb"/></svg>Connect &amp; flash via USB</button>
+          <span slot="unsupported"><p class="note">This browser can't reach USB devices. Open this page in Chrome or Edge on a computer.</p></span>
+          <span slot="not-allowed"><p class="note">Flashing needs this page's https address.</p></span>
+        </esp-web-install-button>
+        <p class="note">The image has no Wi-Fi details or personal passwords in it. To build or verify <code>firmware.factory.bin</code> yourself (and compare its SHA-256 checksum with <code>shasum -a 256 docs/firmware.factory.bin</code>), run <code>./scripts/build_web_flasher.sh</code> from the <a href="https://github.com/msfbeast/planck#-quick-start-guide">README</a>. Once flashed, future firmware updates can be uploaded over Wi-Fi from the dashboard's System &amp; stats sheet without erasing your settings.</p>
+      </div>
+    </div>
+
+    <div class="after">
+      <h3>Then, on your phone</h3>
+      <ol class="steps">
+        <li><span><strong>Join the Wi-Fi network Planck</strong>, password <code>Planck123</code>.</span></li>
+        <li><span><strong>Follow the setup</strong> that opens, or go to <code>http://192.168.4.1</code>.</span></li>
+        <li><span><strong>At home:</strong> rejoin your Wi-Fi, open <code>http://planck.local</code> and set your router's DNS to Planck's address. <strong>Travelling:</strong> stay on Planck's Wi-Fi.</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="center">
+      <div class="eyebrow">Questions</div>
+      <h2>Good to know.</h2>
+    </div>
+    <div class="faq">
+      <details><summary>Does it block YouTube ads?</summary><p>No. Planck only sees the name of the server a device is about to contact, and YouTube serves its ads from the same servers as the videos. The same goes for sponsored posts on Instagram and Facebook. Use an in-browser blocker such as uBlock Origin for those; Planck covers everything else, including devices that can't run one.</p></details>
+      <details><summary>Why isn't a device being filtered?</summary><p>Some devices send lookups over their own encrypted DNS and skip Planck: Chrome or Firefox "Secure DNS", Android "Private DNS" and iCloud Private Relay. Turn those off on devices you want filtered. Planck also answers over IPv4 only, so if your router hands out an IPv6 DNS server, switch that off or point it at Planck.</p></details>
+      <details><summary>What happens if the board loses power?</summary><p>At home, lookups fail until it's back, so pages won't load in the meantime. It blocks again straight away from its saved list. For redundancy, run two boards and set both as DNS servers on your router.</p></details>
+      <details><summary>How fast is Travel mode?</summary><p>The board has one 2.4 GHz radio shared by its hotspot and the hotel Wi-Fi, so throughput is low: about 0.4 Mbit/s to most sites in testing (4–8 Mbit/s to Cloudflare). Fine for messaging, maps, email and light browsing; not for video or big downloads.</p></details>
+      <details><summary>How is it different from ESP32_AdBlocker?</summary><p><a href="https://github.com/s60sc/ESP32_AdBlocker">ESP32_AdBlocker</a> is a mature project that also runs a DNS blocker on an ESP32, and it supports Ethernet and over-the-air updates. Planck adds the travel hotspot, flashing from the browser instead of compiling in the Arduino IDE, setup from your phone, and per-device and per-company views of what was blocked.</p></details>
+      <details><summary>Why not a travel router with AdGuard Home?</summary><p>Travel routers such as GL.iNet's <a href="https://docs.gl-inet.com/router/en/4/interface_guide/adguardhome/">Beryl AX</a> can run AdGuard Home, and they're much faster, with Wi-Fi 6 and gigabit ports. If speed on the road matters most, get one. Planck's board costs about a tenth as much (around $7.50 against about $70), it's far smaller, and the same board blocks ads for your home network when you're back.</p></details>
+      <details><summary>I forgot the admin password.</summary><p>Hold the board's BOOT button for 10 seconds. That resets its Wi-Fi settings and passwords to the defaults, and setup runs again. Your allow and block lists are kept.</p></details>
+      <details><summary>Will other ESP32 boards work?</summary><p>Planck needs an ESP32-S3 with 8 MB of PSRAM. Both the XIAO ESP32S3 and the XIAO ESP32S3 Sense work. ESP32-C3 boards and most plain ESP32 dev kits won't.</p></details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="logo"><svg><use href="#atom"/></svg></span>Planck</a>
+    <span>Free and open source under the MIT license · <a href="https://github.com/msfbeast/planck">GitHub</a> · <a href="https://github.com/msfbeast/planck/issues">Report a problem</a></span>
+    <span>Board photos: <a href="https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/">Seeed Studio</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Not affiliated with Seeed Studio or Espressif.</span>
+  </div>
+</footer>
+
+<script>
+  // Dot-matrix counter: 5x7 glyphs on a grid of LEDs, unlit ones visible, like the panel on a gadget.
+  // The number is an example that ticks up; it stays still if the visitor prefers reduced motion.
+  (() => {
+    const G = {
+      "0": ["01110","10001","10011","10101","11001","10001","01110"], "1": ["00100","01100","00100","00100","00100","00100","01110"],
+      "2": ["01110","10001","00001","00010","00100","01000","11111"], "3": ["11111","00010","00100","00010","00001","10001","01110"],
+      "4": ["00010","00110","01010","10010","11111","00010","00010"], "5": ["11111","10000","11110","00001","00001","10001","01110"],
+      "6": ["00110","01000","10000","11110","10001","10001","01110"], "7": ["11111","00001","00010","00100","01000","01000","01000"],
+      "8": ["01110","10001","10001","01110","10001","10001","01110"], "9": ["01110","10001","10001","01111","00001","00010","01100"],
+      ",": ["00","00","00","00","00","01","10"],
+    };
+    const canvas = document.getElementById("led"), ctx = canvas.getContext("2d");
+    const ROWS = 9; // 7 glyph rows plus one dark row above and below
+    let value = 11874, cols = 0, pitch = 0;
+
+    function columnsFor(text) { return [...text].reduce((n, ch) => n + G[ch][0].length + 1, -1); }
+    function draw() {
+      const w = canvas.clientWidth, dpr = window.devicePixelRatio || 1;
+      pitch = Math.max(6, Math.min(10, Math.floor(w / 48)));
+      cols = Math.floor(w / pitch);
+      const h = ROWS * pitch;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); canvas.style.height = h + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const text = value.toLocaleString("en-US");
+      const lit = new Set(), start = cols - 1 - columnsFor(text); // right-aligned, one dark column at the edge
+      let x = start;
+      for (const ch of text) {
+        const g = G[ch];
+        g.forEach((row, r) => [...row].forEach((bit, c) => { if (bit === "1") lit.add((r + 1) * 1000 + x + c); }));
+        x += g[0].length + 1;
+      }
+      const ox = (w - cols * pitch) / 2 + pitch / 2, rad = pitch * 0.34;
+      for (let r = 0; r < ROWS; r++) for (let c = 0; c < cols; c++) {
+        const on = lit.has(r * 1000 + c);
+        ctx.beginPath();
+        ctx.arc(ox + c * pitch, pitch / 2 + r * pitch, rad, 0, Math.PI * 2);
+        ctx.fillStyle = on ? "#3ddc84" : "rgba(255,255,255,.055)";
+        ctx.shadowColor = on ? "rgba(61,220,132,.75)" : "transparent";
+        ctx.shadowBlur = on ? pitch * 0.9 : 0;
+        ctx.fill();
+      }
+    }
+    draw();
+    addEventListener("resize", draw);
+    document.fonts?.ready.then(draw);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      (function tick() {
+        setTimeout(() => { value += 1 + Math.floor(Math.random() * 3); draw(); tick(); }, 700 + Math.random() * 1100);
+      })();
+    }
+  })();
+</script>
+</body>
+</html>

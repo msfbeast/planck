@@ -1,0 +1,11 @@
+# ESP32-S3 8MB Flash Partition Table
+# Two 1.75 MB app slots (firmware is ~1.3 MB; the second slot is kept for over-the-air updates)
+# and a 4.375 MB LittleFS, so the blocklist cache (8 bytes per domain) fits on boards
+# without a microSD card with room for about 540k domains.
+# Name,   Type, SubType, Offset,   Size, Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x1C0000,
+app1,     app,  ota_1,   0x1D0000, 0x1C0000,
+spiffs,   data, spiffs,  0x390000, 0x460000,
+coredump, data, coredump,0x7F0000, 0x10000,

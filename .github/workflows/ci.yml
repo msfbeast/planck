@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main, public-main, encrypted-dns]
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio==6.2.0
+
+      - name: Verify dashboard embed and web JS tests
+        run: |
+          python3 scripts/embed_dashboard.py
+          python3 scripts/embed_dashboard.py --check
+          node test/test_web_js.mjs
+
+      - name: Unit tests (host)
+        run: pio test -e native -v
+
+      - name: Parser fuzz smoke check
+        run: |
+          CXX_BIN="$(command -v clang++ || command -v g++)"
+          "$CXX_BIN" -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DFUZZ_STANDALONE_SMOKE -I test/shims -I include test/fuzz/fuzz_parsers.cpp -o /tmp/planck_fuzz_smoke
+          /tmp/planck_fuzz_smoke
+
+      # Compiles the firmware from config.example.h (in a temp copy), so it also serves as
+      # the firmware build check; a separate `pio run` would compile the same code twice
+      - name: Build firmware, web flasher, and verify memory budget
+        run: |
+          set -o pipefail
+          OTA_OUT=".pio/firmware.bin" ./scripts/build_web_flasher.sh | tee /tmp/pio-build.log
+          python3 - <<'PY'
+          import os, re
+          log = open("/tmp/pio-build.log", "r", encoding="utf-8").read()
+          ram = re.search(r"RAM:\s+\[[^\]]+\]\s+([\d.]+)%", log)
+          flash = re.search(r"Flash:\s+\[[^\]]+\]\s+([\d.]+)%", log)
+          assert ram and flash, "Could not parse RAM/Flash usage from PlatformIO build output"
+          ram_pct, flash_pct = float(ram.group(1)), float(flash.group(1))
+          print(f"Memory budget: RAM={ram_pct:.1f}% (limit 50.0%), Flash={flash_pct:.1f}% (limit 90.0%)")
+          assert ram_pct <= 50.0, f"Static RAM {ram_pct}% exceeds 50.0% budget"
+          assert flash_pct <= 90.0, f"Flash {flash_pct}% exceeds 90.0% budget"
+          ota_size = os.path.getsize(".pio/firmware.bin")
+          assert ota_size <= 0x1C0000, f"OTA binary {ota_size} exceeds 1.75 MiB partition"
+          PY
+
+      - name: Upload flasher and OTA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-images
+          path: |
+            docs/firmware.factory.bin
+            .pio/firmware.bin
+          if-no-files-found: error
