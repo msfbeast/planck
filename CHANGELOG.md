@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 — unreleased
+## 1.5.0 — 2026-12-08
 
 ### Added
 - **Redesigned dashboard**, built for phones first (bottom tabs; a sidebar on wider screens), with light and dark themes:
