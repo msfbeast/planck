@@ -402,7 +402,7 @@ You can integrate Planck with Home Assistant, Prometheus, or custom scripts:
 Unauthenticated summary endpoint returning telemetry (`version`, `setup_required`, `authenticated`, encrypted DNS status, battery, memory/reset telemetry, and cache metrics). Sensitive fields (`top_blocked`, `top_queried`, and `saved_networks`) are included only when authenticated via `X-Session-Token` or `X-Admin-Password`:
 ```json
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "setup_required": false,
   "authenticated": false,
   "operating_mode": "home",
@@ -505,6 +505,14 @@ curl -X POST http://planck.local/api/action -H "X-Admin-Password: admin123" \
    The ESP32-S3 has a single 2.4 GHz radio. In Travel mode it carries both the hotspot and the upstream link, so throughput is low: about 0.4 Mbit/s to most sites in our tests (4–8 Mbit/s to Cloudflare). Good for messaging and light browsing, not for video or big downloads.
 7. **Single point of failure**:
    When the board reboots or loses power, DNS stops until it's back on Wi-Fi (blocking resumes immediately from the cached list). For redundancy, run two Planck boards on separate static IPs and set both as DNS servers on your router.
+
+---
+
+## 🙏 Prior Art & Inspiration
+Planck is a clean-room implementation built from scratch in C++, standing on the shoulders of earlier open-source network blockers:
+- **[Pi-hole](https://github.com/pi-hole/pi-hole)** — popularized network-wide DNS sinkhole ad blocking and the UX expectations around allow/blocklists and query visibility.
+- **[ESP32_AdBlocker](https://github.com/s60sc/ESP32_AdBlocker)** — a mature ESP32 DNS ad blocker (including wired Ethernet support) that proved standalone ESP32 network filtering works in practice.
+- **[esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock)** — showed how sorted compact domain hashes and binary search can fit hundreds of thousands of blocked domains cleanly onto constrained ESP32 microcontrollers.
 
 ---
 
