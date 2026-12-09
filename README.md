@@ -114,7 +114,8 @@ planck/
 │   ├── fnv1a.h                 # 64-bit FNV-1a hash implementation
 │   ├── time_utils.h            # Wrap-safe millis() helpers and timer clamps
 │   ├── uptime.h                # 64-bit esp_timer uptime helper
-│   ├── validation_utils.h      # Shared domain, IPv4, HTTP header, and password validators
+│   ├── validation_utils.h      # Shared domain, IPv4/IPv6, HTTP header, and password validators
+│   ├── dns_client_addr.h       # Dual-stack IPv4/IPv6 client identity & reply endpoint helpers
 │   ├── blocklist_parser.h      # Line-by-line hosts, domain, ABP, and IPv6 extractor
 │   ├── domain_match.h          # Binary search + subdomain/TLD guard matching
 │   ├── dns_protocol.h          # DNS wire packet parsing & response builder
@@ -238,6 +239,7 @@ Planck includes a real-time serial terminal shell over USB serial (e.g. `/dev/cu
 | `pause <sec>` | Pauses ad-blocking for N seconds (e.g. 300 for 5 min) | `pause 300` |
 | `resume` | Resumes ad-blocking immediately | `resume` |
 | `coredump [clear]` | Prints stored ESP32 flash coredump metadata or erases it | `coredump` |
+| `resetstats` | Resets cumulative query counters and clears query logs & flash stats | `resetstats` |
 | `probe <ip>` | Sends a lightweight UDP test packet to verify subnet reachability | `probe 192.168.1.10` |
 | `reboot` | Soft-restarts the ESP32 | `reboot` |
 | `help` / `?` | Shows available CLI commands | `help` |
@@ -493,8 +495,8 @@ curl -X POST http://planck.local/api/action -H "X-Admin-Password: admin123" \
    Planck only sees the name of the server a device is about to contact, never what's inside the (encrypted) connection. YouTube serves ads from the same servers as the videos (`*.googlevideo.com`) and announces them in the same `youtube.com` responses, so blocking them would break playback. The same goes for Instagram/Facebook sponsored posts, Twitch and most Spotify ads. Use an in-browser blocker such as uBlock Origin (Firefox) or an alternative client (e.g. SmartTube on Android TV) for those; Planck covers everything else on the network, including devices where you can't install anything.
 2. **Devices with their own encrypted DNS skip Planck**:
    Chrome/Firefox "Secure DNS", Android "Private DNS" and Apple iCloud Private Relay send lookups straight to their own servers, so Planck never sees them. Turn those off on devices you want filtered, or block outbound port 853 and known DNS-over-HTTPS servers on your router.
-3. **IPv4 only**:
-   Planck answers DNS on IPv4. If your router also hands out an IPv6 DNS server (many do by default), devices may use it and bypass Planck. Disable IPv6 DNS (RDNSS / DHCPv6 DNS) on the router, or point it at Planck too.
+3. **IPv6 requires dual-stack router configuration**:
+   Planck answers dual-stack UDP/TCP DNS queries on IPv4 and IPv6 (`::`) in Home mode. If your router automatically hands out its own or your ISP's IPv6 DNS servers (RDNSS / DHCPv6 DNS), disable router IPv6 DNS or point it at Planck's link-local or global IPv6 address (shown under Settings → System & stats). Travel mode intentionally stays IPv4-only because lwIP NAPT only forwards IPv4 traffic.
 4. **Encrypted DNS is best effort**:
    Lookups go out encrypted (DNS-over-TLS) whenever the connection is up, and as plain DNS otherwise: for a few seconds after a restart or reconnect, on networks that block port 853, while a hotel sign-in page is open, and with resolvers other than Cloudflare, Quad9, Google and AdGuard DNS. There's no strict "encrypted only" mode yet.
 5. **UDP payload limit on oversized answers**:

@@ -215,3 +215,84 @@ inline bool listContainsDomainStr(const char* list, const char* normalizedDomain
     }
     return false;
 }
+
+/**
+ * Pure IPv4 client allowlist check (host byte order) for unit-testing & DnsServer reuse.
+ */
+inline bool isAllowedIpv4ClientHost(uint32_t ipHost, bool isTravelMode,
+                                    uint32_t apIpHost, uint32_t apMaskHost,
+                                    uint32_t staIpHost, uint32_t staMaskHost) {
+    // Always allow loopback (127.0.0.0/8, e.g., Serial CLI `query`)
+    if ((ipHost & 0xFF000000u) == 0x7F000000u) {
+        return true;
+    }
+
+    if (isTravelMode) {
+        return apMaskHost != 0 && ((ipHost & apMaskHost) == (apIpHost & apMaskHost));
+    }
+
+    if (staIpHost != 0 && staMaskHost != 0 && ((ipHost & staMaskHost) == (staIpHost & staMaskHost))) {
+        return true;
+    }
+
+    if ((ipHost & 0xFF000000u) == 0x0A000000u) return true; // 10.0.0.0/8
+    if ((ipHost & 0xFFF00000u) == 0xAC100000u) return true; // 172.16.0.0/12
+    if ((ipHost & 0xFFFF0000u) == 0xC0A80000u) return true; // 192.168.0.0/16
+    if ((ipHost & 0xFFFF0000u) == 0xA9FE0000u) return true; // 169.254.0.0/16
+    return false;
+}
+
+inline bool isIpv6LoopbackBytes(const uint8_t ip6[16]) {
+    if (!ip6) return false;
+    for (int i = 0; i < 15; ++i) {
+        if (ip6[i] != 0) return false;
+    }
+    return ip6[15] == 1;
+}
+
+inline bool isIpv6UnspecifiedBytes(const uint8_t ip6[16]) {
+    if (!ip6) return true;
+    for (int i = 0; i < 16; ++i) {
+        if (ip6[i] != 0) return false;
+    }
+    return true;
+}
+
+inline bool isIpv6MappedIpv4Bytes(const uint8_t ip6[16]) {
+    if (!ip6) return false;
+    for (int i = 0; i < 10; ++i) {
+        if (ip6[i] != 0) return false;
+    }
+    return ip6[10] == 0xFF && ip6[11] == 0xFF;
+}
+
+/**
+ * Pure IPv6 client allowlist check (network byte order 16-byte address).
+ * Allows ::1 always; in Home mode allows link-local (fe80::/10), ULA (fc00::/7),
+ * and peers matching the device's /64 global IPv6 prefix. Rejects multicast, ::, and
+ * arbitrary external global addresses so Planck cannot act as an open IPv6 resolver.
+ */
+inline bool isAllowedIpv6ClientBytes(const uint8_t ip6[16], bool isTravelMode,
+                                     const uint8_t* staGlobalPrefix64 = nullptr,
+                                     bool hasStaGlobal = false) {
+    if (!ip6) return false;
+    if (isIpv6LoopbackBytes(ip6)) return true;
+    if (isIpv6UnspecifiedBytes(ip6) || isIpv6MappedIpv4Bytes(ip6)) return false;
+    if (ip6[0] == 0xFF) return false; // multicast
+
+    // Travel mode SoftAP runs IPv4-only NAPT; do not accept upstream hotel Wi-Fi IPv6 traffic
+    if (isTravelMode) return false;
+
+    // Link-local unicast (fe80::/10)
+    if (ip6[0] == 0xFE && (ip6[1] & 0xC0) == 0x80) return true;
+
+    // Unique local addresses (fc00::/7)
+    if ((ip6[0] & 0xFE) == 0xFC) return true;
+
+    // Same /64 LAN prefix as ESP32 STA global IPv6 address
+    if (hasStaGlobal && staGlobalPrefix64 && memcmp(ip6, staGlobalPrefix64, 8) == 0) {
+        return true;
+    }
+
+    return false;
+}

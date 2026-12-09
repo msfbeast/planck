@@ -204,6 +204,24 @@ static bool isValidNonZeroIpv4(const String& s, IPAddress& out) {
     return out.fromString(s) && static_cast<uint32_t>(out) != 0;
 }
 
+static bool isValidDeviceIp(const String& s, String& outCanonical) {
+    if (s.length() == 0 || s.indexOf('%') >= 0) return false;
+    IPAddress parsed;
+    if (isValidNonZeroIpv4(s, parsed)) {
+        outCanonical = parsed.toString();
+        return true;
+    }
+    if (parsed.fromString(s) && parsed.type() == IPv6) {
+        uint8_t raw[16];
+        for (int i = 0; i < 16; ++i) raw[i] = parsed[i];
+        if (!isIpv6UnspecifiedBytes(raw)) {
+            outCanonical = parsed.toString(false);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool isValidSubnetMask(const String& s) {
     return isValidSubnetMaskStr(s.c_str());
 }
@@ -284,6 +302,11 @@ static bool isAllowedHomeHostname(const String& host) {
     if (static_cast<uint32_t>(localIp) != 0 && host == localIp.toString()) return true;
     IPAddress staIp = WifiManager::instance().getStaIP();
     if (static_cast<uint32_t>(staIp) != 0 && host == staIp.toString()) return true;
+
+    String ll6 = WifiManager::instance().getLinkLocalIPv6();
+    if (ll6.length() > 0 && host == ("[" + ll6 + "]")) return true;
+    String g6 = WifiManager::instance().getGlobalIPv6();
+    if (g6.length() > 0 && host == ("[" + g6 + "]")) return true;
     return false;
 }
 
@@ -672,6 +695,7 @@ void WebDashboard::loopWorker() {
     _server.handleClient();
     if (_pendingReboot && millisReached(millis(), _pendingRebootAtMs)) {
         _pendingReboot = false;
+        StatsManager::instance().saveIfDirty(true);
         ESP.restart();
     }
 }
@@ -1054,6 +1078,8 @@ void WebDashboard::handleApiStats() {
     doc["upstream_ssid"] = WifiManager::instance().getUpstreamSSID();
     doc["upstream_rssi"] = WifiManager::instance().getRSSI();
     doc["upstream_ip"] = WifiManager::instance().getStaIP().toString();
+    doc["ipv6_local"] = WifiManager::instance().getLinkLocalIPv6();
+    doc["ipv6_global"] = WifiManager::instance().getGlobalIPv6();
 
     // Hotel Captive Portal Detection & Login Bypass
     doc["captive_portal_detected"] = WifiManager::instance().isCaptivePortalDetected();
@@ -1493,8 +1519,8 @@ void WebDashboard::handleApiAction() {
         String name = doc["name"].isNull() ? "" : doc["name"].as<String>();
         ip.trim();
         name.trim();
-        IPAddress parsed;
-        if (!isValidNonZeroIpv4(ip, parsed)) {
+        String canonIp;
+        if (!isValidDeviceIp(ip, canonIp)) {
             sendJsonError(_server, 400, "Invalid device address.");
             return;
         }
@@ -1502,7 +1528,7 @@ void WebDashboard::handleApiAction() {
             sendJsonError(_server, 400, "Device names can be up to 32 characters.");
             return;
         }
-        if (!StorageManager::instance().setDeviceName(parsed.toString(), name)) {
+        if (!StorageManager::instance().setDeviceName(canonIp, name)) {
             sendJsonError(_server, 500, "Couldn't save the name (too many named devices?).");
             return;
         }
@@ -1557,6 +1583,13 @@ void WebDashboard::handleApiAction() {
         }
         addApiSecurityHeaders(_server);
         _server.send(200, "application/json", "{\"success\":true,\"message\":\"Domain added to Blacklist!\"}");
+    } else if (action == "reset_stats") {
+        StatsManager::instance().resetStats();
+        g_topCacheValid = false;
+        g_cachedTopBlocked.clear();
+        g_cachedTopQueried.clear();
+        addApiSecurityHeaders(_server);
+        _server.send(200, "application/json", "{\"success\":true,\"message\":\"Query statistics reset.\"}");
     } else {
         sendJsonError(_server, 400, "Unknown action");
     }
@@ -1640,14 +1673,8 @@ void WebDashboard::handleApiQueries() {
             }
         }
 
-        char ipBuf[16];
-        if (entry.clientIp != 0) {
-            IPAddress ip(entry.clientIp);
-            strncpy(ipBuf, ip.toString().c_str(), sizeof(ipBuf) - 1);
-            ipBuf[sizeof(ipBuf) - 1] = '\0';
-        } else {
-            strncpy(ipBuf, "Local", sizeof(ipBuf));
-        }
+        char ipBuf[48];
+        entry.client.format(ipBuf, sizeof(ipBuf));
 
         if (clientFilter.length() > 0 && !clientFilter.equalsIgnoreCase(ipBuf)) {
             continue;
@@ -1789,7 +1816,7 @@ void WebDashboard::handleApiDevices() {
 
     struct BlockedRef {
         uint64_t hash;
-        uint32_t ip;
+        ClientIpKey client;
         uint32_t idx;
     };
     static const size_t TOP_DOMAINS = 150;
@@ -1805,7 +1832,7 @@ void WebDashboard::handleApiDevices() {
     size_t nBlocked = 0;
     for (size_t i = 0; i < logCount; ++i) {
         if (log[i].status != STATUS_BLOCKED || log[i].domain[0] == '\0') continue;
-        refs[nBlocked++] = {fnv1a64(log[i].domain), log[i].clientIp, static_cast<uint32_t>(i)};
+        refs[nBlocked++] = {fnv1a64(log[i].domain), log[i].client, static_cast<uint32_t>(i)};
     }
 
     JsonDocument doc(SpiRamAllocator::instance());
@@ -1835,7 +1862,7 @@ void WebDashboard::handleApiDevices() {
 
     // Then per device: sort by (client, hash) so each device's domains are contiguous
     std::sort(refs, refs + nBlocked, [](const BlockedRef& a, const BlockedRef& b) {
-        return a.ip != b.ip ? a.ip < b.ip : a.hash < b.hash;
+        return a.client != b.client ? a.client < b.client : a.hash < b.hash;
     });
 
     std::vector<DeviceName> names;
@@ -1847,7 +1874,9 @@ void WebDashboard::handleApiDevices() {
     JsonArray arrDevices = doc["devices"].to<JsonArray>();
     for (const auto& c : clients) {
         JsonObject obj = arrDevices.add<JsonObject>();
-        String ip = IPAddress(c.ip).toString();
+        char ipStr[48];
+        c.ip.format(ipStr, sizeof(ipStr));
+        String ip(ipStr);
         obj["ip"] = ip;
         for (const auto& n : names) {
             if (n.ip == ip) {
@@ -1861,11 +1890,11 @@ void WebDashboard::handleApiDevices() {
 
         // This device's run of entries, then its biggest domains within it
         BlockedRef key{0, c.ip, 0};
-        BlockedRef* first = std::lower_bound(refs, refs + nBlocked, key, [](const BlockedRef& a, const BlockedRef& b) { return a.ip < b.ip; });
+        BlockedRef* first = std::lower_bound(refs, refs + nBlocked, key, [](const BlockedRef& a, const BlockedRef& b) { return a.client < b.client; });
         runs.clear();
-        for (BlockedRef* r = first; r < refs + nBlocked && r->ip == c.ip;) {
+        for (BlockedRef* r = first; r < refs + nBlocked && r->client == c.ip;) {
             BlockedRef* e = r;
-            while (e < refs + nBlocked && e->ip == c.ip && e->hash == r->hash) e++;
+            while (e < refs + nBlocked && e->client == c.ip && e->hash == r->hash) e++;
             runs.push_back({static_cast<uint32_t>(e - r), r->idx});
             r = e;
         }
@@ -2179,12 +2208,12 @@ bool RestoreRequestHandler::handle(WebServer& server, HTTPMethod method, const S
             String name = v["name"].isNull() ? "" : v["name"].as<String>();
             ip.trim();
             name.trim();
-            IPAddress parsed;
-            if (!isValidNonZeroIpv4(ip, parsed) || name.length() == 0 || name.length() > 32) {
+            String canonIp;
+            if (!isValidDeviceIp(ip, canonIp) || name.length() == 0 || name.length() > 32) {
                 sendJsonError(server, 400, "Invalid device IP or name in device_names.");
                 return true;
             }
-            newNames.push_back({parsed.toString(), name});
+            newNames.push_back({canonIp, name});
         }
     }
 

@@ -58,6 +58,14 @@ struct BlocklistFeed {
     String etag_url;
 };
 
+struct PersistedStats {
+    uint32_t total = 0;
+    uint32_t blocked = 0;
+    uint32_t forwarded = 0;
+    uint32_t cache_hits = 0;
+    uint32_t local_dns = 0;
+};
+
 struct BlocklistCacheHeader {
     char magic[4];          // 'D', 'N', 'S', 'B'
     uint32_t version;       // 1
@@ -112,6 +120,11 @@ public:
     // Device names shown in the dashboard (the DHCP server doesn't keep client hostnames)
     bool loadDeviceNames(std::vector<DeviceName>& outList);
     bool setDeviceName(const String& ip, const String& name); // empty name removes it
+
+    // Persistent cumulative query counters (/stats.json)
+    bool loadStats(PersistedStats& outStats);
+    bool saveStats(const PersistedStats& stats);
+    bool clearStats();
 
 private:
     StorageManager();

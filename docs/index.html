@@ -433,7 +433,7 @@
           <tr><th>Query history</th><td class="us" data-label="Planck">The last 2,000 lookups, in memory</td><td data-label="Pi-hole">A long-term database</td></tr>
           <tr><th>Groups and regex rules</th><td class="us" data-label="Planck"><span class="no">No; allow and block lists</span></td><td data-label="Pi-hole">Yes</td></tr>
           <tr><th>DHCP server</th><td class="us" data-label="Planck"><span class="no">No</span></td><td data-label="Pi-hole">Optional, built in</td></tr>
-          <tr><th>IPv6</th><td class="us" data-label="Planck"><span class="no">Not yet; IPv4 only</span></td><td data-label="Pi-hole">Yes</td></tr>
+          <tr><th>IPv6</th><td class="us" data-label="Planck"><span class="ok">Yes (Home mode)</span></td><td data-label="Pi-hole">Yes</td></tr>
           <tr><th>Encrypted upstream DNS</th><td class="us" data-label="Planck">Built in (DNS-over-TLS), on by default</td><td data-label="Pi-hole">With cloudflared or dnscrypt-proxy set up alongside</td></tr>
         </tbody>
       </table>
@@ -507,7 +507,7 @@
     </div>
     <div class="faq">
       <details><summary>Does it block YouTube ads?</summary><p>No. Planck only sees the name of the server a device is about to contact, and YouTube serves its ads from the same servers as the videos. The same goes for sponsored posts on Instagram and Facebook. Use an in-browser blocker such as uBlock Origin for those; Planck covers everything else, including devices that can't run one.</p></details>
-      <details><summary>Why isn't a device being filtered?</summary><p>Some devices send lookups over their own encrypted DNS and skip Planck: Chrome or Firefox "Secure DNS", Android "Private DNS" and iCloud Private Relay. Turn those off on devices you want filtered. Planck also answers over IPv4 only, so if your router hands out an IPv6 DNS server, switch that off or point it at Planck.</p></details>
+      <details><summary>Why isn't a device being filtered?</summary><p>Some devices send lookups over their own encrypted DNS and skip Planck: Chrome or Firefox "Secure DNS", Android "Private DNS" and iCloud Private Relay. Turn those off on devices you want filtered. On dual-stack home networks, point your router's IPv6 DNS (or turn IPv6 DNS off) at the IPv6 address shown under Settings → System &amp; stats.</p></details>
       <details><summary>What happens if the board loses power?</summary><p>At home, lookups fail until it's back, so pages won't load in the meantime. It blocks again straight away from its saved list. For redundancy, run two boards and set both as DNS servers on your router.</p></details>
       <details><summary>How fast is Travel mode?</summary><p>The board has one 2.4 GHz radio shared by its hotspot and the hotel Wi-Fi, so throughput is low: about 0.4 Mbit/s to most sites in testing (4–8 Mbit/s to Cloudflare). Fine for messaging, maps, email and light browsing; not for video or big downloads.</p></details>
       <details><summary>How is it different from ESP32_AdBlocker?</summary><p><a href="https://github.com/s60sc/ESP32_AdBlocker">ESP32_AdBlocker</a> is a mature project that also runs a DNS blocker on an ESP32, including wired Ethernet support. Planck focuses on Wi-Fi and adds the travel hotspot, flashing straight from the browser (plus Wi-Fi firmware updates), phone-first setup, encrypted upstream DNS, and per-device and per-company views of what was blocked.</p></details>

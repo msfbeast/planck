@@ -11,6 +11,7 @@
 #include "dns_protocol.h"
 #include "uptime.h"
 #include "validation_utils.h"
+#include "dns_client_addr.h"
 
 void setUp() {}
 void tearDown() {}
@@ -946,6 +947,73 @@ void test_validation_utils() {
     TEST_ASSERT_FALSE(listContainsDomainStr(list, "comment"));
 }
 
+void test_client_allowlist_ipv4_and_ipv6() {
+    // IPv4 allowlist: Travel AP subnet vs upstream, Home LAN vs public
+    const uint32_t apIp = (192u << 24) | (168u << 16) | (4u << 8) | 1u;
+    const uint32_t apMask = 0xFFFFFF00u;
+    const uint32_t staIp = (192u << 24) | (168u << 16) | (1u << 8) | 53u;
+    const uint32_t staMask = 0xFFFFFF00u;
+
+    TEST_ASSERT_TRUE(isAllowedIpv4ClientHost(0x7F000001u, true, apIp, apMask, staIp, staMask));
+    TEST_ASSERT_TRUE(isAllowedIpv4ClientHost((192u << 24) | (168u << 16) | (4u << 8) | 2u, true, apIp, apMask, staIp, staMask));
+    TEST_ASSERT_FALSE(isAllowedIpv4ClientHost((192u << 24) | (168u << 16) | (1u << 8) | 10u, true, apIp, apMask, staIp, staMask));
+    TEST_ASSERT_TRUE(isAllowedIpv4ClientHost((192u << 24) | (168u << 16) | (1u << 8) | 10u, false, apIp, apMask, staIp, staMask));
+    TEST_ASSERT_TRUE(isAllowedIpv4ClientHost((10u << 24) | 2u, false, apIp, apMask, staIp, staMask));
+    TEST_ASSERT_FALSE(isAllowedIpv4ClientHost((8u << 24) | (8u << 16) | (8u << 8) | 8u, false, apIp, apMask, staIp, staMask));
+
+    // IPv6 allowlist
+    const uint8_t v6Zero[16] = {};
+    const uint8_t v6Loop[16] = {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1};
+    const uint8_t v6LinkLocal[16] = {0xfe,0x80, 0,0, 0,0,0,0, 0x12,0x34, 0,0, 0,0,0,5};
+    const uint8_t v6Ula[16] = {0xfd,0x12, 0x34,0x56, 0,0,0,1, 0,0,0,0, 0,0,0,2};
+    const uint8_t v6Mcast[16] = {0xff,0x02, 0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1};
+    const uint8_t v6Mapped[16] = {0,0,0,0, 0,0,0,0, 0,0,0xff,0xff, 192,168,1,7};
+    const uint8_t v6Prefix[8] = {0x24,0x01, 0x49,0x00, 0x88,0xf9, 0x0e,0x69};
+    const uint8_t v6SameLan[16] = {0x24,0x01, 0x49,0x00, 0x88,0xf9, 0x0e,0x69, 0xaa,0xbb,0xcc,0xdd, 0,0,0,1};
+    const uint8_t v6OtherNet[16] = {0x24,0x01, 0x49,0x00, 0x88,0xf9, 0x0e,0x70, 0,0,0,0, 0,0,0,1};
+
+    TEST_ASSERT_TRUE(isIpv6UnspecifiedBytes(v6Zero));
+    TEST_ASSERT_FALSE(isIpv6UnspecifiedBytes(v6Loop));
+    TEST_ASSERT_TRUE(isIpv6LoopbackBytes(v6Loop));
+    TEST_ASSERT_TRUE(isIpv6MappedIpv4Bytes(v6Mapped));
+
+    TEST_ASSERT_FALSE(isAllowedIpv6ClientBytes(v6Zero, false, v6Prefix, true));
+    TEST_ASSERT_FALSE(isAllowedIpv6ClientBytes(v6Mcast, false, v6Prefix, true));
+    TEST_ASSERT_FALSE(isAllowedIpv6ClientBytes(v6Mapped, false, v6Prefix, true));
+    TEST_ASSERT_TRUE(isAllowedIpv6ClientBytes(v6Loop, true, v6Prefix, true));
+    TEST_ASSERT_FALSE(isAllowedIpv6ClientBytes(v6LinkLocal, true, v6Prefix, true)); // Travel rejects link-local upstream
+    TEST_ASSERT_TRUE(isAllowedIpv6ClientBytes(v6LinkLocal, false, nullptr, false));
+    TEST_ASSERT_TRUE(isAllowedIpv6ClientBytes(v6Ula, false, nullptr, false));
+    TEST_ASSERT_FALSE(isAllowedIpv6ClientBytes(v6SameLan, false, nullptr, false));   // No global prefix -> reject GUA
+    TEST_ASSERT_TRUE(isAllowedIpv6ClientBytes(v6SameLan, false, v6Prefix, true));    // Same /64 prefix -> allow
+    TEST_ASSERT_FALSE(isAllowedIpv6ClientBytes(v6OtherNet, false, v6Prefix, true)); // Outside /64 -> reject
+}
+
+void test_client_ip_key_format_and_order() {
+    char buf[48];
+    ClientIpKey zero = ClientIpKey::none();
+    TEST_ASSERT_TRUE(zero.isZero());
+    zero.format(buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING("Local", buf);
+
+    uint32_t v4Net = htonl(0xC0A80107u); // 192.168.1.7
+    ClientIpKey k4 = ClientIpKey::fromV4(v4Net);
+    TEST_ASSERT_FALSE(k4.isZero());
+    TEST_ASSERT_EQUAL_UINT32(v4Net, k4.v4Net());
+    k4.format(buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING("192.168.1.7", buf);
+
+    const uint8_t v6Bytes[16] = {0x24,0x01, 0x49,0x00, 0x00,0x50, 0x00,0x09, 0,0,0,0, 0,0,0x07,0xd5};
+    ClientIpKey k6 = ClientIpKey::fromV6(v6Bytes);
+    TEST_ASSERT_FALSE(k6.isZero());
+    k6.format(buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING("2401:4900:50:9::7d5", buf);
+
+    TEST_ASSERT_TRUE(k4 != k6);
+    TEST_ASSERT_TRUE(k4 < k6);
+    TEST_ASSERT_FALSE(k6 < k4);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_fnv1a_known_vector);
@@ -995,5 +1063,7 @@ int main(int, char**) {
     RUN_TEST(test_skip_name_handles_pointer);
     RUN_TEST(test_uptime_monotonic);
     RUN_TEST(test_validation_utils);
+    RUN_TEST(test_client_allowlist_ipv4_and_ipv6);
+    RUN_TEST(test_client_ip_key_format_and_order);
     return UNITY_END();
 }

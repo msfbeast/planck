@@ -4,6 +4,7 @@
 #include <vector>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include "dns_client_addr.h"
 
 enum QueryStatus : uint8_t {
     STATUS_BLOCKED = 0,
@@ -14,7 +15,7 @@ enum QueryStatus : uint8_t {
 
 struct QueryLogEntry {
     char domain[64];
-    uint32_t clientIp;
+    ClientIpKey client;
     uint16_t qtype;
     uint8_t status;
     uint32_t timestamp;
@@ -22,7 +23,7 @@ struct QueryLogEntry {
 
 struct RecentQueryItem {
     char domain[64];
-    char clientIp[16];
+    char clientIp[48];
     char qtypeStr[8];
     uint8_t status;
     uint32_t timestamp;
@@ -35,7 +36,7 @@ struct TopDomainItem {
 
 // Lookups per client since boot, for the dashboard's Devices view
 struct ClientCounter {
-    uint32_t ip;            // 0 = unused slot
+    ClientIpKey ip;         // isZero() = unused slot
     uint32_t total;
     uint32_t blocked;
     uint32_t lastSeenSec;
@@ -50,10 +51,13 @@ public:
     void begin();
 
     // Event recording (called from DNS task on Core 1)
-    void recordBlocked(const char* domain, uint16_t qtype, uint32_t clientIp = 0);
-    void recordForwarded(const char* domain, uint16_t qtype, uint32_t clientIp = 0);
-    void recordCacheHit(const char* domain, uint16_t qtype, uint32_t clientIp = 0);
-    void recordLocalDns(const char* domain, uint16_t qtype, uint32_t clientIp = 0);
+    void recordBlocked(const char* domain, uint16_t qtype, const ClientIpKey& client = ClientIpKey::none());
+    void recordForwarded(const char* domain, uint16_t qtype, const ClientIpKey& client = ClientIpKey::none());
+    void recordCacheHit(const char* domain, uint16_t qtype, const ClientIpKey& client = ClientIpKey::none());
+    void recordLocalDns(const char* domain, uint16_t qtype, const ClientIpKey& client = ClientIpKey::none());
+
+    // Periodic / pre-restart persistence to LittleFS (flushes only when dirty)
+    bool saveIfDirty(bool force = false);
 
     // Summary metrics
     uint32_t getTotalQueries();
@@ -92,7 +96,12 @@ private:
     std::atomic<uint32_t> _forwardedQueries{0};
     std::atomic<uint32_t> _cacheHits{0};
     std::atomic<uint32_t> _localDnsQueries{0};
+    std::atomic<bool> _dirty{false};
+    uint32_t _lastSaveMs = 0;
 
+    static const uint32_t STATS_SAVE_INTERVAL_MS = 15UL * 60UL * 1000UL;
+
+    void recordEvent(const char* domain, uint16_t qtype, QueryStatus status, const ClientIpKey& client);
     void getTopDomains(bool blockedOnly, std::vector<TopDomainItem>& outList, size_t limit);
 
     // Rolling query log in PSRAM
@@ -102,7 +111,8 @@ private:
     size_t _logCount = 0;
 
     ClientCounter _clients[MAX_TRACKED_CLIENTS] = {};
-    void countClient(uint32_t clientIp, bool blocked, uint32_t nowSec);
+    void addLogEntry(const char* domain, uint16_t qtype, uint8_t status, const ClientIpKey& client);
+    void countClient(const ClientIpKey& client, bool blocked, uint32_t nowSec);
 
     void addLogEntry(const char* domain, uint16_t qtype, uint8_t status, uint32_t clientIp);
 };

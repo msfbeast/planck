@@ -71,6 +71,7 @@ void printHelp() {
     Serial.println("  pause <sec>     : Pause blocking for N seconds (e.g. pause 300)");
     Serial.println("  resume          : Resume ad-blocking immediately");
     Serial.println("  coredump [clear]: Inspect or erase stored flash coredump");
+    Serial.println("  resetstats      : Reset cumulative query counters and clear logs");
     Serial.println("  reboot          : Reboot ESP32");
     Serial.println("  help            : Show this help message");
     Serial.println("---------------------------\n");
@@ -98,6 +99,10 @@ void printStats() {
                       WifiManager::instance().getRSSI());
     } else {
         Serial.printf("Wi-Fi Signal:     %d dBm (SSID: %s)\n", WiFi.RSSI(), WifiManager::instance().getUpstreamSSID().c_str());
+        String ll6 = WifiManager::instance().getLinkLocalIPv6();
+        String g6 = WifiManager::instance().getGlobalIPv6();
+        if (ll6.length() > 0) Serial.printf("IPv6 Link-Local:  %s\n", ll6.c_str());
+        if (g6.length() > 0)  Serial.printf("IPv6 Global:      %s\n", g6.c_str());
     }
 
     if (BatteryManager::instance().isBatteryConnected()) {
@@ -575,7 +580,11 @@ void processSerialCommand(const String& rawCmd) {
                               bootCoredumpStatus == ESP_ERR_NOT_FOUND ? "None" : esp_err_to_name(bootCoredumpStatus));
             }
         }
+    } else if (cmd.equalsIgnoreCase("resetstats")) {
+        StatsManager::instance().resetStats();
+        Serial.println("[Stats] Query counters and logs reset (flash cleared).");
     } else if (cmd.equalsIgnoreCase("reboot")) {
+        StatsManager::instance().saveIfDirty(true);
         Serial.println("[System] Rebooting ESP32...");
         delay(200);
         ESP.restart();
@@ -816,6 +825,7 @@ void loop() {
     WifiManager::instance().loopWorker();
     WebDashboard::instance().loopWorker();
     BlocklistManager::instance().loopWorker();
+    StatsManager::instance().saveIfDirty(false);
 
     if (buttonPressed || Serial.available() > 0) {
         delay(2);

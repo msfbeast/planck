@@ -10,6 +10,7 @@
 #include "storage_manager.h"
 #include "time_utils.h"
 #include "fnv1a.h"
+#include "validation_utils.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
@@ -17,6 +18,50 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
+
+static int openDnsSocket(int family, int sockType, int proto, uint16_t port, bool v6Only, bool listenStream) {
+    int fd = socket(family, sockType, proto);
+    if (fd < 0) return -1;
+
+    int opt = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    if (family == AF_INET6 && v6Only) {
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &opt, sizeof(opt));
+    }
+
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    struct sockaddr_storage bindAddr;
+    socklen_t bindLen = 0;
+    memset(&bindAddr, 0, sizeof(bindAddr));
+    if (family == AF_INET6) {
+        struct sockaddr_in6* in6 = reinterpret_cast<struct sockaddr_in6*>(&bindAddr);
+        in6->sin6_family = AF_INET6;
+        in6->sin6_addr = in6addr_any;
+        in6->sin6_port = htons(port);
+        bindLen = sizeof(*in6);
+    } else {
+        struct sockaddr_in* in4 = reinterpret_cast<struct sockaddr_in*>(&bindAddr);
+        in4->sin_family = AF_INET;
+        in4->sin_addr.s_addr = htonl(INADDR_ANY);
+        in4->sin_port = htons(port);
+        bindLen = sizeof(*in4);
+    }
+
+    if (bind(fd, reinterpret_cast<struct sockaddr*>(&bindAddr), bindLen) < 0) {
+        close(fd);
+        return -1;
+    }
+    if (listenStream && listen(fd, 5) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
 
 static void dnsTaskEntry(void* param) {
     DnsServer* server = static_cast<DnsServer*>(param);
@@ -45,6 +90,14 @@ DnsServer::~DnsServer() {
     if (_tcpServerFd >= 0) {
         close(_tcpServerFd);
         _tcpServerFd = -1;
+    }
+    if (_udp6ServerFd >= 0) {
+        close(_udp6ServerFd);
+        _udp6ServerFd = -1;
+    }
+    if (_tcp6ServerFd >= 0) {
+        close(_tcp6ServerFd);
+        _tcp6ServerFd = -1;
     }
     if (_tcpClients) {
         for (int i = 0; i < MAX_TCP_CLIENTS; ++i) {
@@ -101,58 +154,30 @@ bool DnsServer::begin() {
         Serial.println("[DNS] SD card shares the LED pin; blocked-query LED pulse disabled.");
     }
 
-    // 1. Create UDP Server Socket on Port 53
-    _udpServerFd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    // 1. Create IPv4 UDP & TCP Server Sockets on Port 53
+    _udpServerFd = openDnsSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP, DNS_PORT, false, false);
     if (_udpServerFd < 0) {
-        Serial.println("[DNS] Failed to create UDP server socket!");
+        Serial.println("[DNS] Failed to open/bind IPv4 UDP port 53!");
         return false;
     }
 
-    int opt = 1;
-    setsockopt(_udpServerFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    int flags = fcntl(_udpServerFd, F_GETFL, 0);
-    if (flags < 0 || fcntl(_udpServerFd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        close(_udpServerFd);
-        _udpServerFd = -1;
-        return false;
-    }
-
-    struct sockaddr_in udpBind;
-    memset(&udpBind, 0, sizeof(udpBind));
-    udpBind.sin_family = AF_INET;
-    udpBind.sin_addr.s_addr = htonl(INADDR_ANY);
-    udpBind.sin_port = htons(DNS_PORT);
-
-    if (bind(_udpServerFd, (struct sockaddr*)&udpBind, sizeof(udpBind)) < 0) {
-        Serial.println("[DNS] Failed to bind UDP port 53!");
-        close(_udpServerFd);
-        _udpServerFd = -1;
-        return false;
-    }
-
-    // 2. Create TCP Server Socket on Port 53
-    _tcpServerFd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    _tcpServerFd = openDnsSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, DNS_PORT, false, true);
     if (_tcpServerFd >= 0) {
-        setsockopt(_tcpServerFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-        flags = fcntl(_tcpServerFd, F_GETFL, 0);
-        if (flags >= 0) fcntl(_tcpServerFd, F_SETFL, flags | O_NONBLOCK);
-
-        struct sockaddr_in tcpBind;
-        memset(&tcpBind, 0, sizeof(tcpBind));
-        tcpBind.sin_family = AF_INET;
-        tcpBind.sin_addr.s_addr = htonl(INADDR_ANY);
-        tcpBind.sin_port = htons(DNS_PORT);
-
-        if (bind(_tcpServerFd, (struct sockaddr*)&tcpBind, sizeof(tcpBind)) == 0) {
-            listen(_tcpServerFd, 5);
-            Serial.println("[DNS] TCP port 53 listening.");
-        } else {
-            Serial.println("[DNS] Failed to bind TCP port 53 (TCP disabled).");
-            close(_tcpServerFd);
-            _tcpServerFd = -1;
-        }
+        Serial.println("[DNS] TCP port 53 listening (IPv4).");
+    } else {
+        Serial.println("[DNS] Failed to bind IPv4 TCP port 53 (TCP disabled).");
     }
 
+    // 2. Create IPv6 UDP & TCP Server Sockets on Port 53 (IPV6_V6ONLY=1)
+    _udp6ServerFd = openDnsSocket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP, DNS_PORT, true, false);
+    _tcp6ServerFd = openDnsSocket(AF_INET6, SOCK_STREAM, IPPROTO_TCP, DNS_PORT, true, true);
+    if (_udp6ServerFd >= 0) {
+        Serial.printf("[DNS] IPv6 port 53 listening (UDP%s).\n", _tcp6ServerFd >= 0 ? "+TCP" : "");
+    } else {
+        Serial.println("[DNS] IPv6 UDP port 53 unavailable; continuing on IPv4.");
+    }
+
+    UpstreamManager::instance().setServerUdpSockets(_udpServerFd, _udp6ServerFd);
     _running.store(true);
 
     // 3. Launch DNS server task pinned to Core 1
@@ -171,10 +196,13 @@ bool DnsServer::begin() {
         _running.store(false);
         if (_udpServerFd >= 0) { close(_udpServerFd); _udpServerFd = -1; }
         if (_tcpServerFd >= 0) { close(_tcpServerFd); _tcpServerFd = -1; }
+        if (_udp6ServerFd >= 0) { close(_udp6ServerFd); _udp6ServerFd = -1; }
+        if (_tcp6ServerFd >= 0) { close(_tcp6ServerFd); _tcp6ServerFd = -1; }
         return false;
     }
 
-    Serial.println("[DNS] DNS Server listening on UDP/TCP port 53 (Core 1).");
+    Serial.printf("[DNS] DNS Server listening on UDP/TCP port 53 (%s, Core 1).\n",
+                  _udp6ServerFd >= 0 ? "IPv4+IPv6" : "IPv4");
     return true;
 }
 
@@ -192,47 +220,37 @@ void DnsServer::updateLedState() {
     }
 }
 
-bool DnsServer::isAllowedClient(uint32_t clientIpNetOrder) const {
-    uint32_t ip = ntohl(clientIpNetOrder);
+bool DnsServer::isAllowedClient(const ClientIpKey& client) const {
+    bool isTravel = WifiManager::instance().isTravelMode();
 
-    // Always allow loopback (127.0.0.0/8, e.g., Serial CLI `query`)
-    if ((ip & 0xFF000000u) == 0x7F000000u) {
-        return true;
+    if (client.isIpv6) {
+        uint8_t staGlobal16[16] = {};
+        bool hasStaGlobal = !isTravel && WifiManager::instance().getGlobalIPv6Bytes(staGlobal16);
+        return isAllowedIpv6ClientBytes(client.bytes, isTravel, staGlobal16, hasStaGlobal);
     }
 
-    if (WifiManager::instance().isTravelMode()) {
-        // Travel Mode (AP+STA): accept only the Travel AP subnet (192.168.4.0/24),
-        // dropping queries arriving from the upstream hotel/public Wi-Fi STA interface.
-        IPAddress apIp = WifiManager::instance().getApIP();
-        IPAddress apMask(TRAVEL_AP_SUBNET);
-        uint32_t apIpHost = (static_cast<uint32_t>(apIp[0]) << 24) | (static_cast<uint32_t>(apIp[1]) << 16) |
-                            (static_cast<uint32_t>(apIp[2]) << 8) | static_cast<uint32_t>(apIp[3]);
-        uint32_t apMaskHost = (static_cast<uint32_t>(apMask[0]) << 24) | (static_cast<uint32_t>(apMask[1]) << 16) |
-                              (static_cast<uint32_t>(apMask[2]) << 8) | static_cast<uint32_t>(apMask[3]);
-        return (ip & apMaskHost) == (apIpHost & apMaskHost);
-    }
+    uint32_t ipHost = ntohl(client.v4Net());
+    IPAddress apIp = WifiManager::instance().getApIP();
+    IPAddress apMask(TRAVEL_AP_SUBNET);
+    uint32_t apIpHost = (static_cast<uint32_t>(apIp[0]) << 24) | (static_cast<uint32_t>(apIp[1]) << 16) |
+                        (static_cast<uint32_t>(apIp[2]) << 8) | static_cast<uint32_t>(apIp[3]);
+    uint32_t apMaskHost = (static_cast<uint32_t>(apMask[0]) << 24) | (static_cast<uint32_t>(apMask[1]) << 16) |
+                          (static_cast<uint32_t>(apMask[2]) << 8) | static_cast<uint32_t>(apMask[3]);
 
-    // Home Mode: allow same-subnet LAN, RFC 1918 private networks, and link-local (169.254.0.0/16)
     IPAddress localIp = WiFi.localIP();
     IPAddress subnet = WiFi.subnetMask();
-    uint32_t localHost = (static_cast<uint32_t>(localIp[0]) << 24) | (static_cast<uint32_t>(localIp[1]) << 16) |
-                         (static_cast<uint32_t>(localIp[2]) << 8) | static_cast<uint32_t>(localIp[3]);
+    uint32_t staHost = (static_cast<uint32_t>(localIp[0]) << 24) | (static_cast<uint32_t>(localIp[1]) << 16) |
+                       (static_cast<uint32_t>(localIp[2]) << 8) | static_cast<uint32_t>(localIp[3]);
     uint32_t maskHost = (static_cast<uint32_t>(subnet[0]) << 24) | (static_cast<uint32_t>(subnet[1]) << 16) |
                         (static_cast<uint32_t>(subnet[2]) << 8) | static_cast<uint32_t>(subnet[3]);
-    if (localHost != 0 && maskHost != 0 && ((ip & maskHost) == (localHost & maskHost))) {
-        return true;
-    }
 
-    if ((ip & 0xFF000000u) == 0x0A000000u) return true; // 10.0.0.0/8
-    if ((ip & 0xFFF00000u) == 0xAC100000u) return true; // 172.16.0.0/12
-    if ((ip & 0xFFFF0000u) == 0xC0A80000u) return true; // 192.168.0.0/16
-    if ((ip & 0xFFFF0000u) == 0xA9FE0000u) return true; // 169.254.0.0/16
-    return false;
+    return isAllowedIpv4ClientHost(ipHost, isTravel, apIpHost, apMaskHost, staHost, maskHost);
 }
 
-bool DnsServer::allowUdpRate(uint32_t clientIpNetOrder, uint32_t costMilli) {
-    uint32_t ipHost = ntohl(clientIpNetOrder);
-    if ((ipHost & 0xFF000000u) == 0x7F000000u) {
+bool DnsServer::allowUdpRate(const ClientIpKey& client, uint32_t costMilli) {
+    if (client.isIpv6) {
+        if (isIpv6LoopbackBytes(client.bytes)) return true;
+    } else if ((ntohl(client.v4Net()) & 0xFF000000u) == 0x7F000000u) {
         return true; // Loopback exempt
     }
 
@@ -243,11 +261,11 @@ bool DnsServer::allowUdpRate(uint32_t clientIpNetOrder, uint32_t costMilli) {
     uint32_t oldestAge = 0;
 
     for (size_t i = 0; i < UDP_RATE_TABLE_SIZE; ++i) {
-        if (_rateTable[i].ip == clientIpNetOrder) {
+        if (_rateTable[i].active && _rateTable[i].ip == client) {
             matchIdx = static_cast<int>(i);
             break;
         }
-        if (_rateTable[i].ip == 0) {
+        if (!_rateTable[i].active) {
             if (freeIdx == -1) freeIdx = static_cast<int>(i);
         } else {
             uint32_t age = now - _rateTable[i].lastSeenMs;
@@ -260,7 +278,8 @@ bool DnsServer::allowUdpRate(uint32_t clientIpNetOrder, uint32_t costMilli) {
 
     if (matchIdx == -1) {
         matchIdx = (freeIdx != -1) ? freeIdx : oldestIdx;
-        _rateTable[matchIdx].ip = clientIpNetOrder;
+        _rateTable[matchIdx].active = true;
+        _rateTable[matchIdx].ip = client;
         _rateTable[matchIdx].lastRefillMs = now;
         _rateTable[matchIdx].lastSeenMs = now;
         _rateTable[matchIdx].tokens = UDP_RATE_BURST_MILLI;
@@ -312,8 +331,30 @@ void DnsServer::abortTcpClient(int tcpIndex, uint32_t generation) {
     }
 }
 
+void DnsServer::sendUdpReply(const DnsClientEndpoint& client, const uint8_t* data, size_t len) const {
+    if (!data || len == 0 || client.portNet == 0) return;
+    if (client.isIpv6()) {
+        if (_udp6ServerFd < 0) return;
+        struct sockaddr_in6 dst6;
+        memset(&dst6, 0, sizeof(dst6));
+        dst6.sin6_family = AF_INET6;
+        dst6.sin6_port = client.portNet;
+        dst6.sin6_scope_id = client.scopeId;
+        memcpy(dst6.sin6_addr.s6_addr, client.key.bytes, 16);
+        sendto(_udp6ServerFd, data, len, 0, reinterpret_cast<const struct sockaddr*>(&dst6), sizeof(dst6));
+        return;
+    }
+    if (_udpServerFd < 0 || client.key.v4Net() == 0) return;
+    struct sockaddr_in dst4;
+    memset(&dst4, 0, sizeof(dst4));
+    dst4.sin_family = AF_INET;
+    dst4.sin_addr.s_addr = client.key.v4Net();
+    dst4.sin_port = client.portNet;
+    sendto(_udpServerFd, data, len, 0, reinterpret_cast<const struct sockaddr*>(&dst4), sizeof(dst4));
+}
+
 bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
-                                   const struct sockaddr_in* clientAddr,
+                                   const DnsClientEndpoint* clientEndpoint,
                                    bool isTcp, int tcpIndex) {
     if (!queryBuf || queryLen < sizeof(DnsHeader) || !_workBuf) return false;
 
@@ -332,6 +373,8 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
         if (clientUdpMax > UpstreamManager::UDP_SAFE_MAX) clientUdpMax = UpstreamManager::UDP_SAFE_MAX;
     }
 
+    DnsClientEndpoint ep = clientEndpoint ? *clientEndpoint : DnsClientEndpoint::none();
+
     auto sendLocalReply = [&](size_t respLen) {
         if (respLen == 0) return;
         if (!isTcp) {
@@ -339,9 +382,8 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
                 respLen = DnsProtocol::truncateToQuestion(_workBuf, respLen);
                 if (respLen == 0) return;
             }
-            if (clientAddr) {
-                sendto(_udpServerFd, _workBuf, respLen, 0,
-                       (const struct sockaddr*)clientAddr, sizeof(*clientAddr));
+            if (clientEndpoint) {
+                sendUdpReply(ep, _workBuf, respLen);
             }
         } else if (_tcpClients && tcpIndex >= 0 && tcpIndex < MAX_TCP_CLIENTS) {
             sendTcpReply(tcpIndex, _tcpClients[tcpIndex].generation, _workBuf, respLen);
@@ -375,7 +417,7 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
     uint16_t qclass = (static_cast<uint16_t>(queryBuf[qnameEnd + 2]) << 8) | queryBuf[qnameEnd + 3];
     size_t questionEndOffset = qnameEnd + 4;
 
-    uint32_t clientIpVal = clientAddr ? clientAddr->sin_addr.s_addr : 0;
+    const ClientIpKey& clientIpKey = ep.key;
     uint64_t domainHash = fnv1a64(domain);
 
     // 1. Local Custom DNS Records (IN class)
@@ -388,7 +430,7 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
             );
             if (respLen > 0) {
                 sendLocalReply(respLen);
-                StatsManager::instance().recordLocalDns(domain, qtype, clientIpVal);
+                StatsManager::instance().recordLocalDns(domain, qtype, clientIpKey);
             }
         } else {
             // Answer AAAA and other types for local records with NODATA (avoid :: or upstream leaks)
@@ -397,7 +439,7 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
             );
             if (respLen > 0) {
                 sendLocalReply(respLen);
-                StatsManager::instance().recordLocalDns(domain, qtype, clientIpVal);
+                StatsManager::instance().recordLocalDns(domain, qtype, clientIpKey);
             }
         }
         return true;
@@ -428,7 +470,7 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
         );
         if (respLen > 0) {
             sendLocalReply(respLen);
-            StatsManager::instance().recordBlocked(domain, qtype, clientIpVal);
+            StatsManager::instance().recordBlocked(domain, qtype, clientIpKey);
             triggerLedPulse();
         }
         return true;
@@ -440,12 +482,12 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
         domain, domainHash, qtype, qclass, txId, _workBuf, WORK_BUF_SIZE, cacheFlags);
     if (cachedLen > 0) {
         sendLocalReply(cachedLen);
-        StatsManager::instance().recordCacheHit(domain, qtype, clientIpVal);
+        StatsManager::instance().recordCacheHit(domain, qtype, clientIpKey);
         return true;
     }
 
     // 5. Dampen UDP ANY queries before forwarding upstream
-    if (!isTcp && qtype == DNS_TYPE_ANY && !allowUdpRate(clientIpVal, 3000)) {
+    if (!isTcp && qtype == DNS_TYPE_ANY && !allowUdpRate(clientIpKey, 3000)) {
         return true;
     }
 
@@ -457,7 +499,7 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
             return true;
         }
         bool forwarded = UpstreamManager::instance().forwardQuery(
-            queryBuf, queryLen, domain, qtype, domainHash, clientAddr,
+            queryBuf, queryLen, domain, qtype, domainHash, &ep,
             false, -1, qclass, 0, cacheFlags, clientUdpMax, hasOpt);
         if (!forwarded) {
             size_t sfLen = DnsProtocol::buildServFailResponse(queryBuf, queryLen, _workBuf, WORK_BUF_SIZE);
@@ -475,7 +517,7 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
 
     c.awaitingUpstream = true;
     bool forwarded = UpstreamManager::instance().forwardQuery(
-        queryBuf, queryLen, domain, qtype, domainHash, clientAddr,
+        queryBuf, queryLen, domain, qtype, domainHash, &ep,
         true, tcpIndex, qclass, c.generation, cacheFlags, clientUdpMax, hasOpt);
     if (!forwarded) {
         c.awaitingUpstream = false;
@@ -485,14 +527,14 @@ bool DnsServer::processClientQuery(uint8_t* queryBuf, size_t queryLen,
     return true;
 }
 
-void DnsServer::handleUdpClientQuery() {
-    if (!_udpRxBuf) return;
+void DnsServer::handleUdpClientQuery(int udpFd) {
+    if (!_udpRxBuf || udpFd < 0) return;
     for (int pkt = 0; pkt < 32; ++pkt) {
-        struct sockaddr_in clientAddr;
+        struct sockaddr_storage clientAddr;
         socklen_t clientLen = sizeof(clientAddr);
 
-        ssize_t bytesRead = recvfrom(_udpServerFd, _udpRxBuf, UDP_RX_BUF_SIZE, 0,
-                                     (struct sockaddr*)&clientAddr, &clientLen);
+        ssize_t bytesRead = recvfrom(udpFd, _udpRxBuf, UDP_RX_BUF_SIZE, 0,
+                                     reinterpret_cast<struct sockaddr*>(&clientAddr), &clientLen);
         if (bytesRead < 0) {
             break;
         }
@@ -500,13 +542,17 @@ void DnsServer::handleUdpClientQuery() {
             bytesRead > static_cast<ssize_t>(UpstreamManager::UDP_SAFE_MAX)) {
             continue;
         }
-        if (!isAllowedClient(clientAddr.sin_addr.s_addr)) {
+        DnsClientEndpoint ep;
+        if (!endpointFromSockaddr(reinterpret_cast<const struct sockaddr*>(&clientAddr), ep)) {
             continue;
         }
-        if (!allowUdpRate(clientAddr.sin_addr.s_addr, 1000)) {
+        if (!isAllowedClient(ep.key)) {
             continue;
         }
-        processClientQuery(_udpRxBuf, static_cast<size_t>(bytesRead), &clientAddr, false, -1);
+        if (!allowUdpRate(ep.key, 1000)) {
+            continue;
+        }
+        processClientQuery(_udpRxBuf, static_cast<size_t>(bytesRead), &ep, false, -1);
     }
 }
 
@@ -517,7 +563,7 @@ void DnsServer::closeTcpClient(int clientIndex) {
         close(c.fd);
         c.fd = -1;
     }
-    c.clientIp = 0;
+    c.client = DnsClientEndpoint::none();
     c.generation++;
     c.awaitingUpstream = false;
     c.rxLen = 0;
@@ -549,14 +595,17 @@ void DnsServer::flushTcpClientWrite(int clientIndex) {
     }
 }
 
-void DnsServer::handleTcpNewConnection() {
-    struct sockaddr_in clientAddr;
+void DnsServer::handleTcpNewConnection(int tcpListenFd) {
+    if (tcpListenFd < 0 || !_tcpClients) return;
+    struct sockaddr_storage clientAddr;
     socklen_t clientLen = sizeof(clientAddr);
 
-    int clientFd = accept(_tcpServerFd, (struct sockaddr*)&clientAddr, &clientLen);
+    int clientFd = accept(tcpListenFd, reinterpret_cast<struct sockaddr*>(&clientAddr), &clientLen);
     if (clientFd < 0) return;
 
-    if (!isAllowedClient(clientAddr.sin_addr.s_addr)) {
+    DnsClientEndpoint ep;
+    if (!endpointFromSockaddr(reinterpret_cast<const struct sockaddr*>(&clientAddr), ep) ||
+        !isAllowedClient(ep.key)) {
         close(clientFd);
         return;
     }
@@ -580,7 +629,7 @@ void DnsServer::handleTcpNewConnection() {
         if (c.fd < 0) {
             if (freeSlot == -1) freeSlot = i;
         } else {
-            if (c.clientIp == clientAddr.sin_addr.s_addr) {
+            if (c.client.key == ep.key) {
                 perIpCount++;
             }
             if (!c.awaitingUpstream && c.txLen == 0) {
@@ -610,7 +659,7 @@ void DnsServer::handleTcpNewConnection() {
 
     TcpClientState& c = _tcpClients[freeSlot];
     c.fd = clientFd;
-    c.clientIp = clientAddr.sin_addr.s_addr;
+    c.client = ep;
     c.generation++;
     if (c.generation == 0) c.generation = 1;
     c.lastActivityMs = now;
@@ -647,13 +696,8 @@ void DnsServer::processTcpRxBuffer(int clientIndex, bool peerEof) {
             break; // Wait for remainder of framed query
         }
 
-        struct sockaddr_in peerAddr;
-        socklen_t peerLen = sizeof(peerAddr);
-        memset(&peerAddr, 0, sizeof(peerAddr));
-        getpeername(c.fd, (struct sockaddr*)&peerAddr, &peerLen);
-
         uint16_t queryLen = c.expectedLen;
-        bool ok = processClientQuery(c.rxBuf + 2, queryLen, &peerAddr, true, clientIndex);
+        bool ok = processClientQuery(c.rxBuf + 2, queryLen, &c.client, true, clientIndex);
         if (!ok || c.fd < 0) {
             if (c.fd >= 0) closeTcpClient(clientIndex);
             break;
@@ -719,16 +763,15 @@ void DnsServer::runServerTask() {
         int maxFd = -1;
         bool hasWriteFds = false;
 
-        if (_udpServerFd >= 0) {
-            FD_SET(_udpServerFd, &readFds);
-            if (_udpServerFd > maxFd) maxFd = _udpServerFd;
+        const int serverReadFds[] = { _udpServerFd, _udp6ServerFd, _tcpServerFd, _tcp6ServerFd };
+        for (int fd : serverReadFds) {
+            if (fd >= 0) {
+                FD_SET(fd, &readFds);
+                if (fd > maxFd) maxFd = fd;
+            }
         }
 
-        if (_tcpServerFd >= 0) {
-            FD_SET(_tcpServerFd, &readFds);
-            if (_tcpServerFd > maxFd) maxFd = _tcpServerFd;
-        }
-
+        UpstreamManager::instance().setServerUdpSockets(_udpServerFd, _udp6ServerFd);
         UpstreamManager::instance().prepareSelect(readFds, writeFds, maxFd, hasWriteFds);
 
         if (_tcpClients) {
@@ -756,13 +799,19 @@ void DnsServer::runServerTask() {
 
         if (activity > 0) {
             if (_udpServerFd >= 0 && FD_ISSET(_udpServerFd, &readFds)) {
-                handleUdpClientQuery();
+                handleUdpClientQuery(_udpServerFd);
+            }
+            if (_udp6ServerFd >= 0 && FD_ISSET(_udp6ServerFd, &readFds)) {
+                handleUdpClientQuery(_udp6ServerFd);
             }
 
             UpstreamManager::instance().handleSelectEvents(readFds, writeFds, _udpServerFd);
 
             if (_tcpServerFd >= 0 && FD_ISSET(_tcpServerFd, &readFds)) {
-                handleTcpNewConnection();
+                handleTcpNewConnection(_tcpServerFd);
+            }
+            if (_tcp6ServerFd >= 0 && FD_ISSET(_tcp6ServerFd, &readFds)) {
+                handleTcpNewConnection(_tcp6ServerFd);
             }
 
             if (_tcpClients) {

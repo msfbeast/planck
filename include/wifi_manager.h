@@ -47,6 +47,9 @@ public:
     IPAddress getLocalIP() const;      // STA IP in Home mode, or AP IP in Travel mode
     IPAddress getStaIP() const;        // Upstream STA IP
     IPAddress getApIP() const;         // Travel Hotspot AP IP (192.168.4.1)
+    String getLinkLocalIPv6() const;   // Home STA link-local IPv6 (empty if unavailable)
+    String getGlobalIPv6() const;      // Home STA global/ULA IPv6 (empty if unavailable)
+    bool getGlobalIPv6Bytes(uint8_t out[16]) const; // Raw 16-byte global/ULA IPv6 when in Home mode
     int getRSSI() const;               // Upstream RSSI
     String getMacAddress() const;
     String getUpstreamSSID() const;

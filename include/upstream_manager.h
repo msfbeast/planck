@@ -7,12 +7,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include "config.h"
+#include "dns_client_addr.h"
 
 struct TransactionSlot {
     bool in_use;
     uint16_t client_tx_id;
-    uint32_t client_ip;     // network byte order
-    uint16_t client_port;   // network byte order
+    DnsClientEndpoint client;
     uint16_t upstream_tx_id;
     uint32_t sent_millis;
     uint8_t upstream_index; // 0 = primary, 1 = fallback
@@ -35,8 +35,7 @@ struct TransactionSlot {
 
 struct CoalescedWaiter {
     bool in_use;
-    uint32_t client_ip;
-    uint16_t client_port;
+    DnsClientEndpoint client;
     uint16_t client_tx_id;
     uint16_t client_udp_max;
     bool is_tcp;
@@ -67,6 +66,10 @@ public:
     void updateResolvers(const char* primaryIp, const char* fallbackIp);
 
     int getSocketFd() const { return _upstreamSock; }
+    void setServerUdpSockets(int udp4Sock, int udp6Sock) {
+        if (udp4Sock >= 0) _serverUdpSock = udp4Sock;
+        if (udp6Sock >= 0) _serverUdp6Sock = udp6Sock;
+    }
 
     /**
      * Registers upstream UDP + draining UDP + active upstream TCP sockets in select() sets.
@@ -84,7 +87,7 @@ public:
      */
     bool forwardQuery(const uint8_t* query, size_t queryLen,
                       const char* domain, uint16_t qtype, uint64_t domainHash,
-                      const struct sockaddr_in* clientAddr,
+                      const DnsClientEndpoint* clientEndpoint,
                       bool isTcp = false, int tcpFd = -1, uint16_t qclass = 1,
                       uint32_t tcpGen = 0, uint8_t cacheFlags = 0,
                       uint16_t clientUdpMax = 512, bool hasOpt = false);
@@ -138,7 +141,8 @@ private:
 
     int _upstreamSock = -1;
     int _drainingSock = -1;
-    int _serverUdpSock = -1;                 // DnsServer's UDP socket, captured from the per-loop calls
+    int _serverUdpSock = -1;                 // DnsServer IPv4 UDP socket, captured from per-loop calls
+    int _serverUdp6Sock = -1;                // DnsServer IPv6 UDP socket, set via setServerUdpSockets
     uint32_t _drainingCloseAtMs = 0;
 
     SemaphoreHandle_t _addrMutex = nullptr;

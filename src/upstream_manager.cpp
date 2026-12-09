@@ -22,14 +22,26 @@ static const uint32_t PRIMARY_BREAKER_COOLDOWN_MS = 60000UL;
 
 namespace {
 
-void sendUdpBytes(int serverUdpSock, uint32_t clientIp, uint16_t clientPort, const uint8_t* buf, size_t len) {
-    if (serverUdpSock < 0 || clientPort == 0) return;
+void sendUdpBytes(int serverUdpSock, int serverUdp6Sock, const DnsClientEndpoint& ep, const uint8_t* buf, size_t len) {
+    if (ep.portNet == 0 || !buf || len == 0) return;
+    if (ep.isIpv6()) {
+        if (serverUdp6Sock < 0) return;
+        struct sockaddr_in6 dst6;
+        memset(&dst6, 0, sizeof(dst6));
+        dst6.sin6_family = AF_INET6;
+        dst6.sin6_port = ep.portNet;
+        dst6.sin6_scope_id = ep.scopeId;
+        memcpy(dst6.sin6_addr.s6_addr, ep.key.bytes, 16);
+        sendto(serverUdp6Sock, buf, len, 0, reinterpret_cast<struct sockaddr*>(&dst6), sizeof(dst6));
+        return;
+    }
+    if (serverUdpSock < 0 || ep.key.v4Net() == 0) return;
     struct sockaddr_in clientAddr;
     memset(&clientAddr, 0, sizeof(clientAddr));
     clientAddr.sin_family = AF_INET;
-    clientAddr.sin_addr.s_addr = clientIp;
-    clientAddr.sin_port = clientPort;
-    sendto(serverUdpSock, buf, len, 0, (struct sockaddr*)&clientAddr, sizeof(clientAddr));
+    clientAddr.sin_addr.s_addr = ep.key.v4Net();
+    clientAddr.sin_port = ep.portNet;
+    sendto(serverUdpSock, buf, len, 0, reinterpret_cast<struct sockaddr*>(&clientAddr), sizeof(clientAddr));
 }
 
 bool inspectAnswerCnameBlocked(const uint8_t* packet, size_t len) {
@@ -343,29 +355,29 @@ bool UpstreamManager::startUpstreamTcp(int slotIdx, uint32_t resolverIp) {
 void UpstreamManager::sendToWaiters(int slotIdx, uint8_t* buffer, size_t len, int serverUdpSock, bool isBlocked) {
     TransactionSlot& slot = _slots[slotIdx];
     const size_t fullLen = len;
-    auto recordStat = [&](uint32_t ip) {
+    auto recordStat = [&](const ClientIpKey& clientKey) {
         if (isBlocked) {
-            StatsManager::instance().recordBlocked(slot.domain, slot.qtype, ip);
+            StatsManager::instance().recordBlocked(slot.domain, slot.qtype, clientKey);
         } else {
-            StatsManager::instance().recordForwarded(slot.domain, slot.qtype, ip);
+            StatsManager::instance().recordForwarded(slot.domain, slot.qtype, clientKey);
         }
     };
 
     // Pass 1: TCP waiters and UDP waiters whose buffer fits fullLen
-    auto sendFull = [&](uint32_t ip, uint16_t port, uint16_t txId, bool isTcp,
+    auto sendFull = [&](const DnsClientEndpoint& ep, uint16_t txId, bool isTcp,
                         int tcpIndex, uint32_t tcpGen) {
         buffer[0] = static_cast<uint8_t>((txId >> 8) & 0xFF);
         buffer[1] = static_cast<uint8_t>(txId & 0xFF);
         if (!isTcp) {
-            sendUdpBytes(serverUdpSock, ip, port, buffer, fullLen);
+            sendUdpBytes(serverUdpSock, _serverUdp6Sock, ep, buffer, fullLen);
         } else {
             DnsServer::instance().sendTcpReply(tcpIndex, tcpGen, buffer, fullLen);
         }
-        recordStat(ip);
+        recordStat(ep.key);
     };
 
     if (slot.is_tcp || fullLen <= slot.client_udp_max) {
-        sendFull(slot.client_ip, slot.client_port, slot.client_tx_id,
+        sendFull(slot.client, slot.client_tx_id,
                  slot.is_tcp, slot.tcp_client_fd, slot.tcp_gen);
     }
     int base = slotIdx * MAX_WAITERS_PER_SLOT;
@@ -373,32 +385,32 @@ void UpstreamManager::sendToWaiters(int slotIdx, uint8_t* buffer, size_t len, in
         const CoalescedWaiter& cw = _waiters[base + w];
         if (!cw.in_use) continue;
         if (cw.is_tcp || fullLen <= cw.client_udp_max) {
-            sendFull(cw.client_ip, cw.client_port, cw.client_tx_id,
+            sendFull(cw.client, cw.client_tx_id,
                      cw.is_tcp, cw.tcp_index, cw.tcp_gen);
         }
     }
 
     // Pass 2: Any UDP waiters whose buffer is smaller than fullLen receive a TC=1 reply
     size_t truncLen = 0;
-    auto sendTruncated = [&](uint32_t ip, uint16_t port, uint16_t txId) {
+    auto sendTruncated = [&](const DnsClientEndpoint& ep, uint16_t txId) {
         if (truncLen == 0) {
             truncLen = DnsProtocol::truncateToQuestion(buffer, fullLen);
             if (truncLen == 0) return;
         }
         buffer[0] = static_cast<uint8_t>((txId >> 8) & 0xFF);
         buffer[1] = static_cast<uint8_t>(txId & 0xFF);
-        sendUdpBytes(serverUdpSock, ip, port, buffer, truncLen);
-        recordStat(ip);
+        sendUdpBytes(serverUdpSock, _serverUdp6Sock, ep, buffer, truncLen);
+        recordStat(ep.key);
     };
 
     if (!slot.is_tcp && fullLen > slot.client_udp_max) {
-        sendTruncated(slot.client_ip, slot.client_port, slot.client_tx_id);
+        sendTruncated(slot.client, slot.client_tx_id);
     }
     for (int w = 0; w < MAX_WAITERS_PER_SLOT; ++w) {
         const CoalescedWaiter& cw = _waiters[base + w];
         if (!cw.in_use) continue;
         if (!cw.is_tcp && fullLen > cw.client_udp_max) {
-            sendTruncated(cw.client_ip, cw.client_port, cw.client_tx_id);
+            sendTruncated(cw.client, cw.client_tx_id);
         }
     }
 }
@@ -420,23 +432,23 @@ void UpstreamManager::sendServFailToSlot(int slotIdx, int serverUdpSock) {
         sfLen = sizeof(DnsHeader);
     }
 
-    auto sendOne = [&](uint32_t ip, uint16_t port, uint16_t txId, bool isTcp, int tcpIdx, uint32_t tcpGen) {
+    auto sendOne = [&](const DnsClientEndpoint& ep, uint16_t txId, bool isTcp, int tcpIdx, uint32_t tcpGen) {
         sfBuf[0] = static_cast<uint8_t>((txId >> 8) & 0xFF);
         sfBuf[1] = static_cast<uint8_t>(txId & 0xFF);
         if (!isTcp) {
-            sendUdpBytes(serverUdpSock, ip, port, sfBuf, sfLen);
+            sendUdpBytes(serverUdpSock, _serverUdp6Sock, ep, sfBuf, sfLen);
         } else {
             DnsServer::instance().sendTcpReply(tcpIdx, tcpGen, sfBuf, sfLen);
         }
     };
 
-    sendOne(slot.client_ip, slot.client_port, slot.client_tx_id, slot.is_tcp, slot.tcp_client_fd, slot.tcp_gen);
+    sendOne(slot.client, slot.client_tx_id, slot.is_tcp, slot.tcp_client_fd, slot.tcp_gen);
     if (_waiters) {
         int base = slotIdx * MAX_WAITERS_PER_SLOT;
         for (int w = 0; w < MAX_WAITERS_PER_SLOT; ++w) {
             const CoalescedWaiter& cw = _waiters[base + w];
             if (!cw.in_use) continue;
-            sendOne(cw.client_ip, cw.client_port, cw.client_tx_id, cw.is_tcp, cw.tcp_index, cw.tcp_gen);
+            sendOne(cw.client, cw.client_tx_id, cw.is_tcp, cw.tcp_index, cw.tcp_gen);
         }
     }
 }
@@ -513,7 +525,7 @@ void UpstreamManager::fallbackSlotFromTls(int slotIdx, int serverUdpSock, uint32
 
 bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
                                    const char* domain, uint16_t qtype, uint64_t domainHash,
-                                   const struct sockaddr_in* clientAddr,
+                                   const DnsClientEndpoint* clientEndpoint,
                                    bool isTcp, int tcpFd, uint16_t qclass,
                                    uint32_t tcpGen, uint8_t cacheFlags,
                                    uint16_t clientUdpMax, bool hasOpt) {
@@ -523,8 +535,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
     }
 
     uint16_t clientTxId = (static_cast<uint16_t>(query[0]) << 8) | query[1];
-    uint32_t clientIp = clientAddr ? clientAddr->sin_addr.s_addr : 0;
-    uint16_t clientPort = clientAddr ? clientAddr->sin_port : 0;
+    DnsClientEndpoint ep = clientEndpoint ? *clientEndpoint : DnsClientEndpoint::none();
     const char* domStr = domain ? domain : "";
 
     // 1. Coalesce identical in-flight queries (same domain, qtype, qclass, flags, EDNS presence)
@@ -537,7 +548,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
         }
 
         // Deduplicate client retry of the exact same request
-        if (s.client_ip == clientIp && s.client_port == clientPort &&
+        if (s.client.key == ep.key && s.client.portNet == ep.portNet &&
             s.client_tx_id == clientTxId && s.is_tcp == isTcp &&
             (!isTcp || (s.tcp_client_fd == tcpFd && s.tcp_gen == tcpGen))) {
             return true;
@@ -547,7 +558,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
         for (int w = 0; w < MAX_WAITERS_PER_SLOT; ++w) {
             const CoalescedWaiter& cw = _waiters[base + w];
             if (cw.in_use) {
-                if (cw.client_ip == clientIp && cw.client_port == clientPort &&
+                if (cw.client.key == ep.key && cw.client.portNet == ep.portNet &&
                     cw.client_tx_id == clientTxId && cw.is_tcp == isTcp &&
                     (!isTcp || (cw.tcp_index == tcpFd && cw.tcp_gen == tcpGen))) {
                     return true;
@@ -559,8 +570,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
         if (freeWaiter != -1) {
             CoalescedWaiter& cw = _waiters[base + freeWaiter];
             cw.in_use = true;
-            cw.client_ip = clientIp;
-            cw.client_port = clientPort;
+            cw.client = ep;
             cw.client_tx_id = clientTxId;
             cw.client_udp_max = clientUdpMax;
             cw.is_tcp = isTcp;
@@ -588,7 +598,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
                 oldestGlobalAge = age;
                 oldestGlobalIdx = i;
             }
-            if (clientIp != 0 && _slots[i].client_ip == clientIp) {
+            if (!ep.key.isZero() && _slots[i].client.key == ep.key) {
                 clientActiveCount++;
                 if (oldestClientIdx == -1 || age >= oldestClientAge) {
                     oldestClientAge = age;
@@ -598,7 +608,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
         }
     }
 
-    if (clientIp != 0 && clientActiveCount >= MAX_PER_CLIENT_IN_FLIGHT && oldestClientIdx != -1) {
+    if (!ep.key.isZero() && clientActiveCount >= MAX_PER_CLIENT_IN_FLIGHT && oldestClientIdx != -1) {
         freeSlot = oldestClientIdx;
     } else if (freeSlot == -1) {
         freeSlot = oldestGlobalIdx;
@@ -644,8 +654,7 @@ bool UpstreamManager::forwardQuery(const uint8_t* query, size_t queryLen,
     TransactionSlot& slot = _slots[freeSlot];
     slot.in_use = true;
     slot.client_tx_id = clientTxId;
-    slot.client_ip = clientIp;
-    slot.client_port = clientPort;
+    slot.client = ep;
     slot.upstream_tx_id = upstreamTxId;
     slot.sent_millis = now;
     slot.upstream_index = 0;

@@ -2,6 +2,7 @@
 #include "config.h"
 #include "storage_manager.h"
 #include "battery_manager.h"
+#include "stats_manager.h"
 #include "time_utils.h"
 #include <esp_wifi.h>
 #include <esp_task_wdt.h>
@@ -51,6 +52,22 @@ void WifiManager::applyPowerSave() {
 }
 
 bool WifiManager::begin() {
+    static bool ip6EventRegistered = false;
+    if (!ip6EventRegistered) {
+        ip6EventRegistered = true;
+        WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) {
+            if (WifiManager::instance().isTravelMode()) return;
+            String ll6 = WifiManager::instance().getLinkLocalIPv6();
+            String g6 = WifiManager::instance().getGlobalIPv6();
+            if (ll6.length() > 0 || g6.length() > 0) {
+                Serial.printf("[WiFi] IPv6 Active: Link-Local=%s%s%s\n",
+                              ll6.length() > 0 ? ll6.c_str() : "none",
+                              g6.length() > 0 ? ", Global=" : "",
+                              g6.length() > 0 ? g6.c_str() : "");
+            }
+        }, ARDUINO_EVENT_WIFI_STA_GOT_IP6);
+    }
+
     SystemSettings settings;
     if (StorageManager::instance().loadSettings(settings)) {
         _mode.store(static_cast<OperatingMode>(settings.operating_mode), std::memory_order_relaxed);
@@ -151,6 +168,7 @@ bool WifiManager::startHomeMode() {
 
     WiFi.disconnect(true);
     WiFi.mode(WIFI_STA);
+    WiFi.enableIPv6(true);
     WiFi.setAutoReconnect(true);
 
     applyPowerSave();
@@ -163,11 +181,11 @@ bool WifiManager::startHomeMode() {
 
         if (!WiFi.config(cfg.ip, cfg.gateway, cfg.subnet, cfg.dns1, cfg.dns2)) {
             Serial.println("[WiFi] Static IP configuration failed! Falling back to DHCP.");
-            WiFi.config(INADDR_NONE, INADDR_NONE, INADDR_NONE);
+            WiFi.config(IPAddress(), IPAddress(), IPAddress());
         }
     } else {
         Serial.println("[WiFi] Using DHCP for Home mode IP address.");
-        WiFi.config(INADDR_NONE, INADDR_NONE, INADDR_NONE);
+        WiFi.config(IPAddress(), IPAddress(), IPAddress());
     }
 
     Serial.printf("[WiFi] Connecting to SSID: %s ...\n", cfg.ssid.c_str());
@@ -221,6 +239,7 @@ bool WifiManager::startTravelMode() {
     _lastReconnectAttemptMs = millis();
 
     WiFi.disconnect(true);
+    WiFi.enableIPv6(false);
     WiFi.mode(WIFI_AP_STA);
     // Reconnecting is done by loopWorker via async scans, only to networks a scan has just seen.
     // The driver's own retry would sweep every channel for an absent network, pulling the hotspot off its channel.
@@ -464,6 +483,7 @@ bool WifiManager::setOperatingMode(OperatingMode mode) {
 }
 
 void WifiManager::restartIntoHomeMode() {
+    StatsManager::instance().saveIfDirty(true);
     Serial.println("[WiFi] Restarting to leave the hotspot cleanly...");
     Serial.flush();
     delay(300);
@@ -643,6 +663,7 @@ void WifiManager::disconnectUpstream() {
 void WifiManager::resetToDefaults() {
     Serial.println("\n[System] Performing Factory Reset of Wi-Fi Settings...");
     StorageManager::instance().clearTravelNetworks();
+    StatsManager::instance().resetStats();
 
     SystemSettings settings;
     StorageManager::instance().loadSettings(settings);
@@ -873,6 +894,37 @@ IPAddress WifiManager::getStaIP() const {
 
 IPAddress WifiManager::getApIP() const {
     return IPAddress(TRAVEL_AP_IP);
+}
+
+static bool extractValidIpv6Bytes(const IPAddress& addr, uint8_t out[16]) {
+    if (addr.type() != IPv6) return false;
+    bool anyNonZero = false;
+    for (int i = 0; i < 16; ++i) {
+        out[i] = addr[i];
+        if (out[i] != 0) anyNonZero = true;
+    }
+    return anyNonZero;
+}
+
+static String formatValidIpv6(const IPAddress& addr) {
+    uint8_t raw[16];
+    if (!extractValidIpv6Bytes(addr, raw)) return "";
+    return addr.toString(false);
+}
+
+String WifiManager::getLinkLocalIPv6() const {
+    if (isTravelMode() || WiFi.status() != WL_CONNECTED) return "";
+    return formatValidIpv6(WiFi.linkLocalIPv6());
+}
+
+String WifiManager::getGlobalIPv6() const {
+    if (isTravelMode() || WiFi.status() != WL_CONNECTED) return "";
+    return formatValidIpv6(WiFi.globalIPv6());
+}
+
+bool WifiManager::getGlobalIPv6Bytes(uint8_t out[16]) const {
+    if (!out || isTravelMode() || WiFi.status() != WL_CONNECTED) return false;
+    return extractValidIpv6Bytes(WiFi.globalIPv6(), out);
 }
 
 int WifiManager::getRSSI() const {

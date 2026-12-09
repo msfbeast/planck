@@ -1,7 +1,9 @@
 #include "stats_manager.h"
+#include "storage_manager.h"
 #include "uptime.h"
 #include "config.h"
 #include "fnv1a.h"
+#include "time_utils.h"
 #include <esp_heap_caps.h>
 #include <string.h>
 #include <algorithm>
@@ -37,19 +39,34 @@ void StatsManager::begin() {
     }
     _logHead = 0;
     _logCount = 0;
+
+    PersistedStats ps;
+    if (StorageManager::instance().loadStats(ps)) {
+        _totalQueries.store(ps.total, std::memory_order_relaxed);
+        _blockedQueries.store(ps.blocked, std::memory_order_relaxed);
+        _forwardedQueries.store(ps.forwarded, std::memory_order_relaxed);
+        _cacheHits.store(ps.cache_hits, std::memory_order_relaxed);
+        _localDnsQueries.store(ps.local_dns, std::memory_order_relaxed);
+        Serial.printf("[Stats] Restored persistent counters (total=%u, blocked=%u, cached=%u)\n",
+                      static_cast<unsigned int>(ps.total),
+                      static_cast<unsigned int>(ps.blocked),
+                      static_cast<unsigned int>(ps.cache_hits));
+    }
+    _dirty.store(false, std::memory_order_relaxed);
+    _lastSaveMs = millis();
 }
 
-void StatsManager::addLogEntry(const char* domain, uint16_t qtype, uint8_t status, uint32_t clientIp) {
+void StatsManager::addLogEntry(const char* domain, uint16_t qtype, uint8_t status, const ClientIpKey& client) {
     if (!_logBuffer || !domain) return;
 
     QueryLogEntry& entry = _logBuffer[_logHead];
     strncpy(entry.domain, domain, sizeof(entry.domain) - 1);
     entry.domain[sizeof(entry.domain) - 1] = '\0';
-    entry.clientIp = clientIp;
+    entry.client = client;
     entry.qtype = qtype;
     entry.status = status;
     entry.timestamp = uptimeSeconds();
-    countClient(clientIp, status == STATUS_BLOCKED, entry.timestamp);
+    countClient(client, status == STATUS_BLOCKED, entry.timestamp);
 
     _logHead = (_logHead + 1) % _logCapacity;
     if (_logCount < _logCapacity) {
@@ -58,25 +75,25 @@ void StatsManager::addLogEntry(const char* domain, uint16_t qtype, uint8_t statu
 }
 
 // Called with _mutex held. When all slots are taken, the client seen least recently is replaced.
-void StatsManager::countClient(uint32_t clientIp, bool blocked, uint32_t nowSec) {
-    if (clientIp == 0) return;
+void StatsManager::countClient(const ClientIpKey& client, bool blocked, uint32_t nowSec) {
+    if (client.isZero()) return;
     ClientCounter* slot = nullptr;
     ClientCounter* oldest = &_clients[0];
     for (auto& c : _clients) {
-        if (c.ip == clientIp) {
+        if (c.ip == client) {
             slot = &c;
             break;
         }
-        if (c.ip == 0) {
-            if (oldest->ip != 0) oldest = &c;
-        } else if (oldest->ip != 0 && c.lastSeenSec < oldest->lastSeenSec) {
+        if (c.ip.isZero()) {
+            if (!oldest->ip.isZero()) oldest = &c;
+        } else if (!oldest->ip.isZero() && c.lastSeenSec < oldest->lastSeenSec) {
             oldest = &c;
         }
     }
     if (!slot) {
         slot = oldest;
         *slot = ClientCounter{};
-        slot->ip = clientIp;
+        slot->ip = client;
     }
     slot->total++;
     if (blocked) slot->blocked++;
@@ -87,7 +104,7 @@ void StatsManager::getClientCounters(std::vector<ClientCounter>& outList) {
     outList.clear();
     if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
     for (const auto& c : _clients) {
-        if (c.ip != 0) outList.push_back(c);
+        if (!c.ip.isZero()) outList.push_back(c);
     }
     xSemaphoreGive(_mutex);
 }
@@ -105,40 +122,66 @@ size_t StatsManager::snapshotLog(QueryLogEntry* out) {
     return count;
 }
 
-void StatsManager::recordBlocked(const char* domain, uint16_t qtype, uint32_t clientIp) {
+void StatsManager::recordEvent(const char* domain, uint16_t qtype, QueryStatus status, const ClientIpKey& client) {
     _totalQueries.fetch_add(1, std::memory_order_relaxed);
-    _blockedQueries.fetch_add(1, std::memory_order_relaxed);
+    switch (status) {
+        case STATUS_BLOCKED:   _blockedQueries.fetch_add(1, std::memory_order_relaxed); break;
+        case STATUS_FORWARDED: _forwardedQueries.fetch_add(1, std::memory_order_relaxed); break;
+        case STATUS_CACHE_HIT: _cacheHits.fetch_add(1, std::memory_order_relaxed); break;
+        case STATUS_LOCAL_DNS: _localDnsQueries.fetch_add(1, std::memory_order_relaxed); break;
+    }
+    _dirty.store(true, std::memory_order_relaxed);
     if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-        addLogEntry(domain, qtype, STATUS_BLOCKED, clientIp);
+        addLogEntry(domain, qtype, status, client);
         xSemaphoreGive(_mutex);
     }
 }
 
-void StatsManager::recordForwarded(const char* domain, uint16_t qtype, uint32_t clientIp) {
-    _totalQueries.fetch_add(1, std::memory_order_relaxed);
-    _forwardedQueries.fetch_add(1, std::memory_order_relaxed);
-    if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-        addLogEntry(domain, qtype, STATUS_FORWARDED, clientIp);
-        xSemaphoreGive(_mutex);
-    }
+void StatsManager::recordBlocked(const char* domain, uint16_t qtype, const ClientIpKey& client) {
+    recordEvent(domain, qtype, STATUS_BLOCKED, client);
 }
 
-void StatsManager::recordCacheHit(const char* domain, uint16_t qtype, uint32_t clientIp) {
-    _totalQueries.fetch_add(1, std::memory_order_relaxed);
-    _cacheHits.fetch_add(1, std::memory_order_relaxed);
-    if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-        addLogEntry(domain, qtype, STATUS_CACHE_HIT, clientIp);
-        xSemaphoreGive(_mutex);
-    }
+void StatsManager::recordForwarded(const char* domain, uint16_t qtype, const ClientIpKey& client) {
+    recordEvent(domain, qtype, STATUS_FORWARDED, client);
 }
 
-void StatsManager::recordLocalDns(const char* domain, uint16_t qtype, uint32_t clientIp) {
-    _totalQueries.fetch_add(1, std::memory_order_relaxed);
-    _localDnsQueries.fetch_add(1, std::memory_order_relaxed);
-    if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-        addLogEntry(domain, qtype, STATUS_LOCAL_DNS, clientIp);
-        xSemaphoreGive(_mutex);
+void StatsManager::recordCacheHit(const char* domain, uint16_t qtype, const ClientIpKey& client) {
+    recordEvent(domain, qtype, STATUS_CACHE_HIT, client);
+}
+
+void StatsManager::recordLocalDns(const char* domain, uint16_t qtype, const ClientIpKey& client) {
+    recordEvent(domain, qtype, STATUS_LOCAL_DNS, client);
+}
+
+bool StatsManager::saveIfDirty(bool force) {
+    if (!_dirty.load(std::memory_order_relaxed)) return true;
+    uint32_t now = millis();
+    if (!force && (now - _lastSaveMs < STATS_SAVE_INTERVAL_MS)) {
+        return false;
     }
+
+    PersistedStats ps;
+    ps.blocked = _blockedQueries.load(std::memory_order_relaxed);
+    ps.forwarded = _forwardedQueries.load(std::memory_order_relaxed);
+    ps.cache_hits = _cacheHits.load(std::memory_order_relaxed);
+    ps.local_dns = _localDnsQueries.load(std::memory_order_relaxed);
+    uint64_t sum = static_cast<uint64_t>(ps.blocked) +
+                   static_cast<uint64_t>(ps.forwarded) +
+                   static_cast<uint64_t>(ps.cache_hits) +
+                   static_cast<uint64_t>(ps.local_dns);
+    uint32_t totalSnap = _totalQueries.load(std::memory_order_relaxed);
+    ps.total = (sum > totalSnap)
+                   ? ((sum > 0xFFFFFFFFULL) ? 0xFFFFFFFFU : static_cast<uint32_t>(sum))
+                   : totalSnap;
+
+    bool ok = StorageManager::instance().saveStats(ps);
+    if (ok) {
+        _lastSaveMs = millis();
+        if (_totalQueries.load(std::memory_order_relaxed) == totalSnap) {
+            _dirty.store(false, std::memory_order_relaxed);
+        }
+    }
+    return ok;
 }
 
 uint32_t StatsManager::getTotalQueries() {
@@ -193,12 +236,7 @@ void StatsManager::getRecentQueries(std::vector<RecentQueryItem>& outList, size_
         strncpy(item.domain, entry.domain, sizeof(item.domain) - 1);
         item.domain[sizeof(item.domain) - 1] = '\0';
 
-        if (entry.clientIp != 0) {
-            IPAddress ip(entry.clientIp);
-            strncpy(item.clientIp, ip.toString().c_str(), sizeof(item.clientIp) - 1);
-        } else {
-            strncpy(item.clientIp, "Local", sizeof(item.clientIp) - 1);
-        }
+        entry.client.format(item.clientIp, sizeof(item.clientIp));
         item.clientIp[sizeof(item.clientIp) - 1] = '\0';
 
         item.status = entry.status;
@@ -302,9 +340,12 @@ void StatsManager::resetStats() {
         _forwardedQueries.store(0, std::memory_order_relaxed);
         _cacheHits.store(0, std::memory_order_relaxed);
         _localDnsQueries.store(0, std::memory_order_relaxed);
+        _dirty.store(false, std::memory_order_relaxed);
+        _lastSaveMs = millis();
         _logHead = 0;
         _logCount = 0;
         memset(_clients, 0, sizeof(_clients));
         xSemaphoreGive(_mutex);
     }
+    StorageManager::instance().clearStats();
 }

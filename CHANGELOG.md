@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Dual-stack IPv6 DNS support (Home mode)**: `DnsServer` now binds non-blocking `AF_INET6` (`IPV6_V6ONLY=1`) UDP/TCP sockets alongside IPv4 on port 53, `WifiManager` enables STA IPv6 in Home mode and surfaces `ipv6_local`/`ipv6_global` in `/api/stats`, the dashboard (`System & stats`), and serial `stats`, and `UpstreamManager` + `StatsManager` preserve exact IPv6 client endpoints (including `sin6_scope_id` for link-local `fe80::` replies) and device naming/filtering. IPv6 access is restricted to `::1`, link-local (`fe80::/10`), ULA (`fc00::/7`), and peers sharing Planck's `/64` global prefix (Home mode only).
+- **Persistent query statistics**: `StatsManager` summary counters (`total`, `blocked`, `forwarded`, `cache_hits`, `local_dns`) now save atomically to `/stats.json` on LittleFS at most once every 15 minutes when dirty and before intentional reboots, with reset support via `POST /api/action` (`action: "reset_stats"`), dashboard **System & stats**, serial `resetstats`, and factory reset.
+
+### Fixed
+- **Home DHCP configuration on Arduino Core 3**: Replaced `WiFi.config(INADDR_NONE, ...)` with `WiFi.config(IPAddress(), ...)` in `WifiManager::startHomeMode()`, preventing `NetworkInterface::config()` from treating `255.255.255.255` as a static IP and bypassing DHCP.
+
 ## 1.5.0 — 2026-12-08
 
 ### Added

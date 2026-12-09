@@ -62,7 +62,7 @@ Switch modes from the dashboard, the serial console (`mode`), or by holding the 
 * **Who's tracking you**: Blocked lookups from the 2,000-entry rolling log, grouped by company with a table of ~50 ad and tracking companies; other domains are grouped by site.
 * **Devices**: Lookups and block rate per device since restart (up to 32), and what each tried to reach lately. Devices are named in the dashboard (the DHCP server keeps no hostnames); unnamed ones show their IP.
 * **Activity**: Paginated, filterable lookup feed (`/api/queries` with status, device, and search filters + CSV/JSON export). Tap one to always allow or always block it.
-* **Stats, Backup & OTA**: Total, blocked, local, and forwarded counts, cache-hit rate and slot occupancy (`cache_entries`/`cache_capacity`), top 10 blocked and queried domains (when unlocked), free RAM / min-free RAM / PSRAM, loop stack headroom, last reset reason & flash coredump indicator, JSON settings/list backup & restore (`/api/backup`, `/api/restore`), and browser OTA firmware upload (`/api/ota`) under Settings → System & stats.
+* **Stats, Backup & OTA**: Persistent summary counters (total, blocked, local, forwarded, and cache hits saved periodically to flash when changed and before restarts, with a dashboard/serial reset option), cache-hit rate and slot occupancy (`cache_entries`/`cache_capacity`), top 10 blocked and queried domains (when unlocked), free RAM / min-free RAM / PSRAM, loop stack headroom, last reset reason & flash coredump indicator, device IPv4/IPv6 addresses, JSON settings/list backup & restore (`/api/backup`, `/api/restore`), and browser OTA firmware upload (`/api/ota`) under Settings → System & stats.
 * **Admin protection**: Settings, lists, custom DNS, activity logs (`/api/queries`), per-device breakdowns (`/api/devices`), backup/restore, OTA updates, `top_*` stats, and post-setup Wi-Fi scans (`/api/wifi/scan`) authenticate with an `X-Session-Token` (issued by `POST /api/auth/login`) or `X-Admin-Password`. All JSON `POST` endpoints require `Content-Type: application/json`, failed logins are rate-limited, and `Host`/`Origin` validation blocks cross-site requests and DNS rebinding.
 
 ---
@@ -78,7 +78,7 @@ Switch modes from the dashboard, the serial console (`mode`), or by holding the 
   * **Hold 3 s** — switch between Home and Travel mode.
   * **Hold 10 s** — reset Wi-Fi: clears saved travel networks and the dashboard Home Wi-Fi, restores the default hotspot name and password and the `config.h` admin password, and restarts in Home mode (Travel mode if `config.h` has no Wi-Fi details). With the web-flasher image this brings back first-run setup, so it is also the fix for a forgotten admin password. Lists and local records are kept.
 * **Activity LED**: Blinks on blocked queries — automatically disabled when a microSD card is inserted, because they share GPIO 21.
-* **Serial console (115200 baud)**: `stats`, `mode`, `portal`, `battery`, `scan`, `join`, `power`, `log`, `hosts`, `query`, `lookup`, `top`, `reload`, `pause`, `resume`, `coredump`, `probe`, `reboot`, `help`.
+* **Serial console (115200 baud)**: `stats`, `mode`, `portal`, `battery`, `scan`, `join`, `power`, `log`, `hosts`, `query`, `lookup`, `top`, `reload`, `pause`, `resume`, `coredump`, `resetstats`, `probe`, `reboot`, `help`.
 
 ---
 

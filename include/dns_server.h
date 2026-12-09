@@ -6,10 +6,11 @@
 #include <arpa/inet.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include "dns_client_addr.h"
 
 struct TcpClientState {
     int fd;
-    uint32_t clientIp;
+    DnsClientEndpoint client;
     uint32_t generation;
     uint32_t lastActivityMs;
     bool awaitingUpstream;
@@ -22,7 +23,8 @@ struct TcpClientState {
 };
 
 struct UdpRateEntry {
-    uint32_t ip;
+    bool active;
+    ClientIpKey ip;
     uint32_t lastRefillMs;
     uint32_t lastSeenMs;
     uint32_t tokens; // milli-tokens (1000 = 1 standard UDP query)
@@ -52,6 +54,8 @@ private:
 
     int _udpServerFd = -1;
     int _tcpServerFd = -1;
+    int _udp6ServerFd = -1;
+    int _tcp6ServerFd = -1;
 
     static const int MAX_TCP_CLIENTS = 4;
     static const int MAX_TCP_CLIENTS_PER_IP = 2;
@@ -79,14 +83,15 @@ private:
     void triggerLedPulse();
     void updateLedState();
 
-    bool isAllowedClient(uint32_t clientIpNetOrder) const;
-    bool allowUdpRate(uint32_t clientIpNetOrder, uint32_t costMilli);
+    bool isAllowedClient(const ClientIpKey& client) const;
+    bool allowUdpRate(const ClientIpKey& client, uint32_t costMilli);
+    void sendUdpReply(const DnsClientEndpoint& client, const uint8_t* data, size_t len) const;
     bool processClientQuery(uint8_t* queryBuf, size_t queryLen,
-                            const struct sockaddr_in* clientAddr,
+                            const DnsClientEndpoint* clientEndpoint,
                             bool isTcp, int tcpIndex);
 
-    void handleUdpClientQuery();
-    void handleTcpNewConnection();
+    void handleUdpClientQuery(int udpFd);
+    void handleTcpNewConnection(int tcpListenFd);
     void handleTcpClientData(int clientIndex);
     void processTcpRxBuffer(int clientIndex, bool peerEof);
     void flushTcpClientWrite(int clientIndex);

@@ -1547,12 +1547,15 @@ const SHEETS = {
     const unlockedExtras = `
       <div class="section-title">Most blocked (recent)</div><div class="card" style="box-shadow:none;padding:4px 16px">${top(s.top_blocked)}</div>
       <div class="section-title">Most looked up (recent)</div><div class="card" style="box-shadow:none;padding:4px 16px">${top(s.top_queried)}</div>
-      <div class="section-title">Backup &amp; restore</div>
+      <div class="section-title">Backup, stats &amp; restore</div>
       <div class="card" style="box-shadow:none">
         <p class="note" style="margin-top:0">Exports allowlist, blacklist, local DNS names, device names, and non-secret settings (passwords are never included).</p>
         <div class="form-row" style="margin-top:10px">
           <button type="button" class="btn" id="bkDown">${icon("i-download")}Download backup</button>
           <button type="button" class="btn" id="bkPick">${icon("i-upload")}Restore backup</button>
+        </div>
+        <div style="margin-top:10px">
+          <button type="button" class="btn danger block" id="sysResetStats">Reset saved statistics</button>
         </div>
         <input type="file" id="bkFile" accept=".json,application/json" class="hidden">
       </div>
@@ -1577,6 +1580,8 @@ const SHEETS = {
         ${kv("Free memory", `${Math.round(s.free_heap / 1024)} KB RAM (min ${Math.round((s.min_free_heap || s.free_heap) / 1024)} KB) · ${(s.free_psram / 1048576).toFixed(1)} of ${(s.total_psram / 1048576).toFixed(0)} MB PSRAM`)}
         ${s.loop_stack_hwm ? kv("Loop stack free", `${fmt(s.loop_stack_hwm)} B`) : ""}
         ${s.reset_reason ? kv("Last reset", s.reset_reason + (s.coredump_present ? " (coredump present)" : "")) : ""}
+        ${s.ipv6_local ? kv("IPv6 link-local", s.ipv6_local) : ""}
+        ${s.ipv6_global ? kv("IPv6 global", s.ipv6_global) : ""}
         ${s.is_battery ? kv("Battery", `${s.battery_percent}% (${s.battery_voltage.toFixed(2)} V)`) : kv("Power", "USB")}
       </div>
       ${authToken ? unlockedExtras : lockedBlock}`);
@@ -1602,6 +1607,14 @@ const SHEETS = {
       }
     };
     $("bkPick").onclick = () => $("bkFile").click();
+    $("sysResetStats").onclick = async () => {
+      if (!(await askConfirm("Reset all saved lookup counters and clear recent query history?", "Reset stats", true))) return;
+      if (await act({ action: "reset_stats" })) {
+        await Promise.all([refresh(), refreshDevices()]);
+        closeSheet(o);
+        SHEETS.system();
+      }
+    };
     $("bkFile").onchange = async () => {
       const file = $("bkFile").files?.[0];
       $("bkFile").value = "";

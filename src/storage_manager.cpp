@@ -15,6 +15,8 @@ static const char* TRAVEL_NETWORKS_PATH = "/travel_networks.json";
 static const char* CUSTOM_DNS_PATH = "/custom_dns.json";
 static const char* DEVICE_NAMES_PATH = "/device_names.json";
 static const char* FEEDS_PATH = "/feeds.json";
+static const char* STATS_PATH = "/stats.json";
+static const char* STATS_TMP_PATH = "/stats.json.tmp";
 
 static const size_t MAX_DEVICE_NAMES = 64;
 static const size_t MAX_CUSTOM_DNS_RECORDS = 128;
@@ -75,7 +77,8 @@ static void cleanupTempFiles(FS& fs) {
         "/travel_networks.json.tmp",
         "/custom_dns.json.tmp",
         "/device_names.json.tmp",
-        "/feeds.json.tmp"
+        "/feeds.json.tmp",
+        "/stats.json.tmp"
     };
     for (const char* p : TMP_PATHS) {
         if (fs.exists(p)) {
@@ -1206,5 +1209,73 @@ bool StorageManager::setDeviceName(const String& ip, const String& name) {
     if (ok) _deviceNamesCache = list;
     else _deviceNamesCached = false; // re-read whatever the file holds next time
     xSemaphoreGive(_cacheMutex);
+    return ok;
+}
+
+bool StorageManager::loadStats(PersistedStats& outStats) {
+    outStats = PersistedStats{};
+    xSemaphoreTake(_fsMutex, portMAX_DELAY);
+    if (!LittleFS.exists(STATS_PATH)) {
+        xSemaphoreGive(_fsMutex);
+        return false;
+    }
+    File f = LittleFS.open(STATS_PATH, "r");
+    if (!f) {
+        xSemaphoreGive(_fsMutex);
+        return false;
+    }
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, f);
+    f.close();
+    xSemaphoreGive(_fsMutex);
+    if (err || !doc.is<JsonObject>()) {
+        return false;
+    }
+
+    outStats.blocked = doc["blocked"] | 0u;
+    outStats.forwarded = doc["forwarded"] | 0u;
+    outStats.cache_hits = doc["cache_hits"] | 0u;
+    outStats.local_dns = doc["local_dns"] | 0u;
+    uint64_t bucketSum = static_cast<uint64_t>(outStats.blocked) +
+                         static_cast<uint64_t>(outStats.forwarded) +
+                         static_cast<uint64_t>(outStats.cache_hits) +
+                         static_cast<uint64_t>(outStats.local_dns);
+    uint32_t clampedSum = (bucketSum > 0xFFFFFFFFULL) ? 0xFFFFFFFFU : static_cast<uint32_t>(bucketSum);
+    uint32_t rawTotal = doc["total"] | 0u;
+    outStats.total = (rawTotal >= clampedSum) ? rawTotal : clampedSum;
+    return true;
+}
+
+bool StorageManager::saveStats(const PersistedStats& stats) {
+    JsonDocument doc;
+    doc["v"] = 1;
+    doc["total"] = stats.total;
+    doc["blocked"] = stats.blocked;
+    doc["forwarded"] = stats.forwarded;
+    doc["cache_hits"] = stats.cache_hits;
+    doc["local_dns"] = stats.local_dns;
+
+    String json;
+    serializeJson(doc, json);
+
+    xSemaphoreTake(_fsMutex, portMAX_DELAY);
+    bool ok = json.length() > 0 &&
+              atomicWriteBytes(LittleFS, STATS_PATH,
+                               reinterpret_cast<const uint8_t*>(json.c_str()),
+                               json.length());
+    xSemaphoreGive(_fsMutex);
+    return ok;
+}
+
+bool StorageManager::clearStats() {
+    xSemaphoreTake(_fsMutex, portMAX_DELAY);
+    bool ok = true;
+    if (LittleFS.exists(STATS_TMP_PATH)) {
+        LittleFS.remove(STATS_TMP_PATH);
+    }
+    if (LittleFS.exists(STATS_PATH)) {
+        ok = LittleFS.remove(STATS_PATH);
+    }
+    xSemaphoreGive(_fsMutex);
     return ok;
 }

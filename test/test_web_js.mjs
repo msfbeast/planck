@@ -178,6 +178,8 @@ const requiredBackendFields = [
   "authenticated",
   "operating_mode",
   "upstream_connected",
+  "ipv6_local",
+  "ipv6_global",
   "blocklist_count",
   "blocklist_last_updated",
   "blocklist_download_ok",
